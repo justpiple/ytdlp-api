@@ -49,7 +49,13 @@ func (r *ExecRunner) GetInfo(
 	platform model.Platform,
 	includeFormats bool,
 ) (model.MediaMetadata, error) {
-	args := BuildInfoArgs(r.cfg, target, platform)
+	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, platform)
+	if err != nil {
+		return model.MediaMetadata{}, err
+	}
+	defer cleanupCookies()
+
+	args := BuildInfoArgs(runCfg, target, platform)
 	stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
 	if err != nil {
 		return model.MediaMetadata{}, classifyError(stderr, err)
@@ -71,7 +77,13 @@ func (r *ExecRunner) Search(
 	limit int,
 	proxyOverride string,
 ) ([]model.SearchResult, error) {
-	args, err := BuildSearchArgs(r.cfg, platform, query, limit, proxyOverride)
+	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, platform)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupCookies()
+
+	args, err := BuildSearchArgs(runCfg, platform, query, limit, proxyOverride)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +129,13 @@ func (r *ExecRunner) Download(
 	opts DownloadOptions,
 	onProgress ProgressCallback,
 ) ([]model.MediaMetadata, []string, error) {
-	args := BuildDownloadArgs(r.cfg, opts)
+	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, opts.Platform)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cleanupCookies()
+
+	args := BuildDownloadArgs(runCfg, opts)
 	cmd := exec.CommandContext(ctx, r.cfg.YTDLPPath, args...)
 
 	stdoutPipe, err := cmd.StdoutPipe()
@@ -296,7 +314,28 @@ func collectDownloadedFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
+// IsLocalExecutionError reports whether stderr indicates a local OS or filesystem
+// failure (such as permission denied or read-only storage) rather than an upstream block.
+func IsLocalExecutionError(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	return strings.Contains(lower, "permissionerror") ||
+		strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "read-only file system") ||
+		strings.Contains(lower, "filenotfounderror") ||
+		strings.Contains(lower, "isadirectoryerror") ||
+		strings.Contains(lower, "[errno 13]") ||
+		strings.Contains(lower, "[errno 30]")
+}
+
 func classifyError(stderr string, err error) error {
+	if IsLocalExecutionError(stderr) {
+		msg := summarizeStderr(stderr)
+		if msg == "" {
+			return fmt.Errorf("yt-dlp execution failed: %w", err)
+		}
+		return fmt.Errorf("yt-dlp execution failed (%s): %w", msg, err)
+	}
+
 	lower := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(lower, "file is larger than max-filesize"),

@@ -91,7 +91,13 @@ func (r *ExecRunner) Download(
 	opts Options,
 	onProgress ytdlp.ProgressCallback,
 ) (model.MediaMetadata, []string, error) {
-	args := BuildArgs(r.cfg, opts)
+	runCfg, cleanupCookies, err := ytdlp.PrepareTempCookiesFile(r.cfg, opts.Platform)
+	if err != nil {
+		return model.MediaMetadata{}, nil, err
+	}
+	defer cleanupCookies()
+
+	args := BuildArgs(runCfg, opts)
 	cmd := exec.CommandContext(ctx, r.cfg.GalleryDLPath, args...)
 
 	stdoutPipe, err := cmd.StdoutPipe()
@@ -423,6 +429,14 @@ func takeDigits(s string) (string, string) {
 }
 
 func classifyError(stderr string, err error) error {
+	if ytdlp.IsLocalExecutionError(stderr) {
+		msg := summarizeStderr(stderr)
+		if msg == "" {
+			return fmt.Errorf("gallery-dl execution failed: %w", err)
+		}
+		return fmt.Errorf("gallery-dl execution failed (%s): %w", msg, err)
+	}
+
 	lower := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(lower, "filesize") && strings.Contains(lower, "exceed"),

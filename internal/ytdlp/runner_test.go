@@ -1,8 +1,10 @@
 package ytdlp
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -299,6 +301,204 @@ func TestParseProgressLine(t *testing.T) {
 			if tt.wantOK {
 				is.Equal(tt.wantStatus, ev.Status)
 				is.InDelta(tt.wantPct, ev.ProgressPercent, 0.01)
+			}
+		})
+	}
+}
+
+func TestPrepareTempCookiesFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no cookies configured returns noop", func(t *testing.T) {
+		t.Parallel()
+		cfg := config.Config{TempDir: t.TempDir()}
+		runCfg, cleanup, err := PrepareTempCookiesFile(cfg, model.PlatformYouTube)
+		require.NoError(t, err)
+		defer cleanup()
+
+		assert.Empty(t, ResolveCookiesFile(runCfg, model.PlatformYouTube))
+	})
+
+	t.Run("copies read-only cookie file to writable temp file and cleans up", func(t *testing.T) {
+		t.Parallel()
+		cookiesDir := t.TempDir()
+		tempDir := t.TempDir()
+		srcPath := filepath.Join(cookiesDir, "youtube.txt")
+		original := "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n"
+		require.NoError(t, os.WriteFile(srcPath, []byte(original), 0o444))
+
+		cfg := config.Config{
+			CookiesDir: cookiesDir,
+			TempDir:    tempDir,
+		}
+		runCfg, cleanup, err := PrepareTempCookiesFile(cfg, model.PlatformYouTube)
+		require.NoError(t, err)
+
+		copyPath := ResolveCookiesFile(runCfg, model.PlatformYouTube)
+		require.NotEmpty(t, copyPath)
+		assert.NotEqual(t, srcPath, copyPath)
+		assert.True(t, strings.HasPrefix(copyPath, tempDir))
+
+		// Simulate yt-dlp writing cookies back on exit.
+		require.NoError(t, os.WriteFile(copyPath, []byte("updated"), 0o600))
+
+		srcData, err := os.ReadFile(srcPath)
+		require.NoError(t, err)
+		assert.Equal(t, original, string(srcData))
+
+		cleanup()
+		_, statErr := os.Stat(copyPath)
+		assert.True(t, os.IsNotExist(statErr))
+	})
+
+	t.Run("unreadable cookie file returns ErrCookiesUnreadable", func(t *testing.T) {
+		t.Parallel()
+
+		cookiesDir := t.TempDir()
+		srcPath := filepath.Join(cookiesDir, "youtube.txt")
+		require.NoError(t, os.WriteFile(srcPath, []byte("secret"), 0o600))
+
+		cfg := config.Config{
+			CookiesDir: cookiesDir,
+			TempDir:    t.TempDir(),
+		}
+		_, cleanup, err := prepareTempCookiesFile(cfg, model.PlatformYouTube, func(path string) (*os.File, error) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		})
+		defer cleanup()
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrCookiesUnreadable)
+		assert.ErrorIs(t, err, os.ErrPermission)
+		assert.NotErrorIs(t, err, ErrUpstreamBlocked)
+	})
+}
+
+func TestExecRunnerUsesWritableCookieCopy(t *testing.T) {
+	t.Parallel()
+
+	binDir := t.TempDir()
+	cookiesDir := t.TempDir()
+	tempDir := t.TempDir()
+
+	srcCookie := filepath.Join(cookiesDir, "youtube.txt")
+	originalCookie := "# Netscape HTTP Cookie File\n"
+	require.NoError(t, os.WriteFile(srcCookie, []byte(originalCookie), 0o444))
+
+	fakeYTDLP := filepath.Join(binDir, "yt-dlp")
+	script := `#!/bin/sh
+set -eu
+cookie_file=""
+out_dir=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cookies)
+      cookie_file="$2"
+      shift 2
+      ;;
+    -o)
+      out_dir="$(dirname "$2")"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+if [ -z "$cookie_file" ] || [ "$cookie_file" = "` + srcCookie + `" ]; then
+  echo "expected writable temp cookie copy, got: $cookie_file" >&2
+  exit 1
+fi
+printf '\n# modified by yt-dlp\n' >> "$cookie_file"
+if [ -n "$out_dir" ]; then
+  printf 'audio-bytes' > "$out_dir/01_abc.mp3"
+  printf '{"id":"abc","title":"Song","ext":"mp3"}\n'
+else
+  printf '{"id":"abc","title":"Song","entries":[{"id":"abc","title":"Song"}]}\n'
+fi
+`
+	require.NoError(t, os.WriteFile(fakeYTDLP, []byte(script), 0o755))
+
+	runner := NewExecRunner(config.Config{
+		YTDLPPath:        fakeYTDLP,
+		CookiesDir:       cookiesDir,
+		TempDir:          tempDir,
+		MaxPlaylistItems: 5,
+	})
+
+	meta, err := runner.GetInfo(t.Context(), "https://www.youtube.com/watch?v=abc", model.PlatformYouTube, false)
+	require.NoError(t, err)
+	assert.Equal(t, "abc", meta.ID)
+
+	results, err := runner.Search(t.Context(), model.PlatformYouTube, "song", 1, "")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+
+	outDir := t.TempDir()
+	_, files, err := runner.Download(t.Context(), DownloadOptions{
+		Target:    "https://www.youtube.com/watch?v=abc",
+		Platform:  model.PlatformYouTube,
+		MediaType: "audio",
+		OutputDir: outDir,
+	}, nil)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+
+	srcAfter, err := os.ReadFile(srcCookie)
+	require.NoError(t, err)
+	assert.Equal(t, originalCookie, string(srcAfter))
+
+	entries, err := os.ReadDir(tempDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "temp cookie copies must be removed after each invocation")
+}
+
+func TestClassifyError(t *testing.T) {
+	t.Parallel()
+
+	baseErr := errors.New("exit status 1")
+	tests := []struct {
+		name       string
+		stderr     string
+		wantErr    error
+		notWantErr error
+	}{
+		{
+			name:       "permission denied on cookies path is not upstream blocked",
+			stderr:     "Traceback (most recent call last):\nPermissionError: [Errno 13] Permission denied: '/app/cookies/youtube.txt'",
+			notWantErr: ErrUpstreamBlocked,
+		},
+		{
+			name:       "read-only filesystem on cookies path is not upstream blocked",
+			stderr:     "OSError: [Errno 30] Read-only file system: '/app/cookies/youtube.txt'",
+			notWantErr: ErrUpstreamBlocked,
+		},
+		{
+			name:    "bot check requesting cookies maps to upstream blocked",
+			stderr:  "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.",
+			wantErr: ErrUpstreamBlocked,
+		},
+		{
+			name:    "video unavailable maps to media not found",
+			stderr:  "ERROR: [youtube] abc: Video unavailable",
+			wantErr: ErrMediaNotFound,
+		},
+		{
+			name:    "max filesize maps to media too large",
+			stderr:  "ERROR: File is larger than max-filesize (104857600 bytes)",
+			wantErr: ErrMediaTooLarge,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := classifyError(tt.stderr, baseErr)
+			require.Error(t, err)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+			}
+			if tt.notWantErr != nil {
+				assert.NotErrorIs(t, err, tt.notWantErr)
 			}
 		})
 	}

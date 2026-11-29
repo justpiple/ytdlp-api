@@ -200,4 +200,11 @@ func TestClassifyError(t *testing.T) {
 			assert.ErrorIs(t, err, tt.want)
 		})
 	}
+
+	t.Run("permission denied on cookies path is not upstream blocked", func(t *testing.T) {
+		t.Parallel()
+		err := classifyError("PermissionError: [Errno 13] Permission denied: '/app/cookies/instagram.txt'", baseErr)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ytdlp.ErrUpstreamBlocked)
+	})
 }

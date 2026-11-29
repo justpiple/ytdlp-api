@@ -86,6 +86,7 @@ Configure via `.env` or environment variables (see [`.env.example`](.env.example
 
 - **Per-platform cookies:** Place Netscape-format cookie files in `./cookies/` (e.g. `instagram.txt`, `youtube.txt`, `twitter.txt`, `threads.txt`, `facebook.txt`, `tiktok.txt`, `pinterest.txt`).
 - **Global cookies:** Set `COOKIES_FILE` as a fallback.
+- **Docker permissions:** The container runs as non-root `appuser`, so mounted cookie files must be readable by it (for example, `chmod 644 ./cookies/*.txt`). Mounting `./cookies:/app/cookies:ro` is safe because each invocation copies the cookie file to a temporary writable file before passing it to `yt-dlp` / `gallery-dl`.
 - **Proxy:** Set `PROXY_URL` globally. It applies to all downloads and info requests.
 
 ---

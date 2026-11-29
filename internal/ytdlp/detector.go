@@ -20,6 +20,8 @@ var (
 	ErrMediaTooLarge = errors.New("ytdlp: media exceeds max filesize")
 	// ErrUpstreamBlocked indicates the upstream platform blocked or requires authentication/cookies.
 	ErrUpstreamBlocked = errors.New("ytdlp: upstream requires authentication or blocked request")
+	// ErrCookiesUnreadable indicates a configured cookies file exists but cannot be read.
+	ErrCookiesUnreadable = errors.New("ytdlp: cookies file is not readable")
 )
 
 // ValidateURL ensures rawURL is a safe http/https URL and cannot be interpreted as a CLI flag.

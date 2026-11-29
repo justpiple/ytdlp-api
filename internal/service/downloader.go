@@ -442,7 +442,7 @@ func shouldFallback(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	if errors.Is(err, ytdlp.ErrUpstreamBlocked) || errors.Is(err, ytdlp.ErrMediaTooLarge) {
+	if errors.Is(err, ytdlp.ErrUpstreamBlocked) || errors.Is(err, ytdlp.ErrMediaTooLarge) || errors.Is(err, ytdlp.ErrCookiesUnreadable) {
 		return false
 	}
 	return true
