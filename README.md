@@ -64,6 +64,9 @@ Configure via `.env` or environment variables (see [`.env.example`](.env.example
 | `BASE_URL` | `""` | Base URL for generated `download_url` links (auto-detected if empty) |
 | `LOG_LEVEL` | `info` | JSON log level (`debug`, `info`, `warn`, `error`) |
 | `PROXY_URL` | `""` | Default upstream proxy (`http://...` or `socks5://...`) |
+| `POT_PROVIDER_URL` | `""` | YouTube PO Token HTTP provider URL (set to `http://bgutil-provider:4416` in [`docker-compose.yml`](docker-compose.yml)) |
+| `YTDLP_EXTRACTOR_ARGS` | `""` | Optional extra `--extractor-args` value forwarded to `yt-dlp` |
+| `YTDLP_FORCE_IPV4` | `false` | Force `yt-dlp` to use IPv4 (`--force-ipv4`), useful when a VPS IPv6 subnet is flagged by YouTube |
 | `YTDLP_PATH` | `yt-dlp` | Path or command name for `yt-dlp` |
 | `GALLERYDL_PATH` | `gallery-dl` | Path or command name for `gallery-dl` |
 | `FFMPEG_PATH` | `ffmpeg` | Path or command name for `ffmpeg` |
@@ -82,11 +85,13 @@ Configure via `.env` or environment variables (see [`.env.example`](.env.example
 
 ---
 
-## Cookies & Proxy
+## Cookies, PO Token & Proxy
 
 - **Per-platform cookies:** Place Netscape-format cookie files in `./cookies/` (e.g. `instagram.txt`, `youtube.txt`, `twitter.txt`, `threads.txt`, `facebook.txt`, `tiktok.txt`, `pinterest.txt`).
 - **Global cookies:** Set `COOKIES_FILE` as a fallback.
 - **Docker permissions:** The container runs as non-root `appuser`, so mounted cookie files must be readable by it (for example, `chmod 644 ./cookies/*.txt`). Mounting `./cookies:/app/cookies:ro` is safe because each invocation copies the cookie file to a temporary writable file before passing it to `yt-dlp` / `gallery-dl`.
+- **YouTube PO Token provider:** [`docker-compose.yml`](docker-compose.yml) runs `brainicism/bgutil-ytdlp-pot-provider:2.0.2` (`bgutil-provider`) on the internal Compose network and configures `POT_PROVIDER_URL=http://bgutil-provider:4416`. The image installs `bgutil-ytdlp-pot-provider` so `yt-dlp` can automatically fetch YouTube Proof-of-Origin (PO) tokens alongside `youtube.txt` cookies.
+- **YouTube bot-check tips (`yt-dlp` wiki):** Export `youtube.txt` from a fresh Incognito window using a dedicated account, navigate to `https://www.youtube.com/robots.txt` after closing the main YouTube tab so active JavaScript does not rotate your session cookies, and close the Incognito window immediately after exporting. On VPS hosts with flagged IPv6 ranges, set `YTDLP_FORCE_IPV4=true`.
 - **Proxy:** Set `PROXY_URL` globally. It applies to all downloads and info requests.
 
 ---

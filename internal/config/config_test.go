@@ -31,6 +31,9 @@ func TestLoad(t *testing.T) {
 			env: map[string]string{
 				"PORT":                     "9090",
 				"PROXY_URL":                "http://user:pass@proxy.local:3128",
+				"POT_PROVIDER_URL":         "http://bgutil-provider:4416/",
+				"YTDLP_EXTRACTOR_ARGS":     "youtube:player_client=default,-tv",
+				"YTDLP_FORCE_IPV4":         "true",
 				"FILE_TTL":                 "30m",
 				"MAX_CONCURRENT_DOWNLOADS": "8",
 				"CONCURRENT_FRAGMENTS":     "6",
@@ -41,6 +44,20 @@ func TestLoad(t *testing.T) {
 			wantProxy: "http://user:pass@proxy.local:3128",
 			wantTTL:   30 * time.Minute,
 			wantConc:  8,
+		},
+		{
+			name: "invalid pot provider url",
+			env: map[string]string{
+				"POT_PROVIDER_URL": "bgutil-provider:4416",
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid force ipv4 flag",
+			env: map[string]string{
+				"YTDLP_FORCE_IPV4": "not-a-bool",
+			},
+			wantErr: true,
 		},
 		{
 			name: "invalid duration",
@@ -67,7 +84,7 @@ func TestLoad(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"PORT", "PROXY_URL", "FILE_TTL", "MAX_CONCURRENT_DOWNLOADS", "CONCURRENT_FRAGMENTS", "FFMPEG_PRESET", "BASE_URL"} {
+			for _, key := range []string{"PORT", "PROXY_URL", "POT_PROVIDER_URL", "YTDLP_EXTRACTOR_ARGS", "YTDLP_FORCE_IPV4", "FILE_TTL", "MAX_CONCURRENT_DOWNLOADS", "CONCURRENT_FRAGMENTS", "FFMPEG_PRESET", "BASE_URL"} {
 				t.Setenv(key, "")
 			}
 			for k, v := range tt.env {
@@ -101,6 +118,17 @@ func TestLoad(t *testing.T) {
 			}
 			if tt.env["BASE_URL"] != "" {
 				is.Equal("http://ytdlp.internal:9090", cfg.BaseURL)
+			}
+			if tt.env["POT_PROVIDER_URL"] != "" {
+				is.Equal("http://bgutil-provider:4416", cfg.POTProviderURL)
+			}
+			if tt.env["YTDLP_EXTRACTOR_ARGS"] != "" {
+				is.Equal("youtube:player_client=default,-tv", cfg.YTDLPExtractorArgs)
+			}
+			if tt.env["YTDLP_FORCE_IPV4"] != "" {
+				is.True(cfg.YTDLPForceIPv4)
+			} else {
+				is.False(cfg.YTDLPForceIPv4)
 			}
 		})
 	}

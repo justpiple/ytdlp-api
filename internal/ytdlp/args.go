@@ -156,12 +156,28 @@ func baseArgs(cfg config.Config, platform model.Platform, proxyOverride string) 
 	if proxy != "" {
 		args = append(args, "--proxy", proxy)
 	}
+	if cfg.YTDLPForceIPv4 {
+		args = append(args, "--force-ipv4")
+	}
 
 	if cookiePath := ResolveCookiesFile(cfg, platform); cookiePath != "" {
 		args = append(args, "--cookies", cookiePath)
 	}
 
+	if usesYouTubeExtractor(platform) && cfg.POTProviderURL != "" {
+		args = append(args, "--extractor-args", fmt.Sprintf("youtubepot-bgutilhttp:base_url=%s", cfg.POTProviderURL))
+	}
+	if cfg.YTDLPExtractorArgs != "" {
+		args = append(args, "--extractor-args", cfg.YTDLPExtractorArgs)
+	}
+
 	return args
+}
+
+func usesYouTubeExtractor(platform model.Platform) bool {
+	return platform == model.PlatformYouTube ||
+		platform == model.PlatformGeneric ||
+		platform == model.PlatformUnknown
 }
 
 // ResolveFFmpegLocation resolves bare executable names (e.g. "ffmpeg") via PATH

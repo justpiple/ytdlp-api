@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +19,9 @@ type Config struct {
 	FFmpegPath             string
 	GalleryDLPath          string
 	ProxyURL               string
+	POTProviderURL         string
+	YTDLPExtractorArgs     string
+	YTDLPForceIPv4         bool
 	CookiesFile            string
 	CookiesDir             string
 	TempDir                string
@@ -43,6 +47,8 @@ func Load() (Config, error) {
 		FFmpegPath:             envString("FFMPEG_PATH", "ffmpeg"),
 		GalleryDLPath:          envString("GALLERYDL_PATH", "gallery-dl"),
 		ProxyURL:               strings.TrimSpace(os.Getenv("PROXY_URL")),
+		POTProviderURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("POT_PROVIDER_URL")), "/"),
+		YTDLPExtractorArgs:     strings.TrimSpace(os.Getenv("YTDLP_EXTRACTOR_ARGS")),
 		CookiesFile:            strings.TrimSpace(os.Getenv("COOKIES_FILE")),
 		CookiesDir:             envString("COOKIES_DIR", "./cookies"),
 		TempDir:                envString("TEMP_DIR", "/tmp/ytdlp-api"),
@@ -79,11 +85,31 @@ func Load() (Config, error) {
 	if cfg.ConcurrentFragments, err = envPositiveInt("CONCURRENT_FRAGMENTS", cfg.ConcurrentFragments); err != nil {
 		return Config{}, fmt.Errorf("parsing CONCURRENT_FRAGMENTS: %w", err)
 	}
+	if cfg.YTDLPForceIPv4, err = envBool("YTDLP_FORCE_IPV4", false); err != nil {
+		return Config{}, fmt.Errorf("parsing YTDLP_FORCE_IPV4: %w", err)
+	}
 	if !isValidFFmpegPreset(cfg.FFmpegPreset) {
 		return Config{}, fmt.Errorf("parsing FFMPEG_PRESET: unsupported preset %q", cfg.FFmpegPreset)
 	}
+	if err := validateHTTPURL(cfg.POTProviderURL); err != nil {
+		return Config{}, fmt.Errorf("parsing POT_PROVIDER_URL: %w", err)
+	}
 
 	return cfg, nil
+}
+
+func validateHTTPURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid URL %q: %w", raw, err)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("must be an http or https URL with host, got %q", raw)
+	}
+	return nil
 }
 
 func isValidFFmpegPreset(preset string) bool {
@@ -131,4 +157,16 @@ func envPositiveInt(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("integer must be positive, got %d", n)
 	}
 	return n, nil
+}
+
+func envBool(key string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid boolean %q: %w", raw, err)
+	}
+	return b, nil
 }

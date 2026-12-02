@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +55,7 @@ func (r *ExecRunner) GetInfo(
 		return model.MediaMetadata{}, err
 	}
 	defer cleanupCookies()
+	logExecutionConfig(ctx, runCfg, platform, "info")
 
 	args := BuildInfoArgs(runCfg, target, platform)
 	stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
@@ -82,6 +84,7 @@ func (r *ExecRunner) Search(
 		return nil, err
 	}
 	defer cleanupCookies()
+	logExecutionConfig(ctx, runCfg, platform, "search")
 
 	args, err := BuildSearchArgs(runCfg, platform, query, limit, proxyOverride)
 	if err != nil {
@@ -134,6 +137,7 @@ func (r *ExecRunner) Download(
 		return nil, nil, err
 	}
 	defer cleanupCookies()
+	logExecutionConfig(ctx, runCfg, opts.Platform, "download")
 
 	args := BuildDownloadArgs(runCfg, opts)
 	cmd := exec.CommandContext(ctx, r.cfg.YTDLPPath, args...)
@@ -227,6 +231,18 @@ func (r *ExecRunner) Versions(ctx context.Context) (string, string, error) {
 
 	ffFirstLine, _, _ := strings.Cut(string(ffOut), "\n")
 	return strings.TrimSpace(string(ytOut)), strings.TrimSpace(ffFirstLine), nil
+}
+
+func logExecutionConfig(ctx context.Context, runCfg config.Config, platform model.Platform, operation string) {
+	slog.DebugContext(
+		ctx,
+		"prepared yt-dlp execution config",
+		"operation", operation,
+		"platform", platform.String(),
+		"cookies_applied", ResolveCookiesFile(runCfg, platform) != "",
+		"pot_provider_applied", usesYouTubeExtractor(platform) && runCfg.POTProviderURL != "",
+		"custom_extractor_args_applied", runCfg.YTDLPExtractorArgs != "",
+	)
 }
 
 func (r *ExecRunner) runSimple(ctx context.Context, bin string, args ...string) ([]byte, string, error) {

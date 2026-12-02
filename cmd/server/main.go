@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -85,6 +87,10 @@ func run() error {
 			"temp_dir", cfg.TempDir,
 			"max_concurrent", cfg.MaxConcurrentDownloads,
 			"proxy_configured", cfg.ProxyURL != "",
+			"pot_provider_configured", cfg.POTProviderURL != "",
+			"cookies_dir", cfg.CookiesDir,
+			"cookies_file_configured", cfg.CookiesFile != "",
+			"detected_cookie_files", listCookieFiles(cfg.CookiesDir),
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErrCh <- err
@@ -133,4 +139,24 @@ func newLogger(levelStr string) *slog.Logger {
 		Level: level,
 	})
 	return slog.New(h)
+}
+
+func listCookieFiles(dir string) []string {
+	if strings.TrimSpace(dir) == "" {
+		return []string{}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []string{}
+	}
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if strings.EqualFold(filepath.Ext(entry.Name()), ".txt") {
+			files = append(files, entry.Name())
+		}
+	}
+	return files
 }

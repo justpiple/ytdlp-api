@@ -1,10 +1,18 @@
 services:
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    container_name: bgutil-provider
+    restart: unless-stopped
+    init: true
+
   ytdlp-api:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: ytdlp-api
     restart: unless-stopped
+    depends_on:
+      - bgutil-provider
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     env_file:
@@ -19,6 +27,9 @@ services:
       FFMPEG_PATH: ${FFMPEG_PATH:-ffmpeg}
       GALLERYDL_PATH: ${GALLERYDL_PATH:-gallery-dl}
       PROXY_URL: ${PROXY_URL:-}
+      POT_PROVIDER_URL: ${POT_PROVIDER_URL:-http://bgutil-provider:4416}
+      YTDLP_EXTRACTOR_ARGS: ${YTDLP_EXTRACTOR_ARGS:-}
+      YTDLP_FORCE_IPV4: ${YTDLP_FORCE_IPV4:-false}
       COOKIES_FILE: ${COOKIES_FILE:-}
       COOKIES_DIR: ${COOKIES_DIR:-/app/cookies}
       TEMP_DIR: ${TEMP_DIR:-/tmp/ytdlp-api}

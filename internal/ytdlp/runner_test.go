@@ -147,6 +147,40 @@ func TestBuildDownloadArgs(t *testing.T) {
 		is.Contains(args, "bestvideo[height<=720][vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[height<=720][vcodec^=avc1]+bestaudio/best[height<=720][vcodec^=avc1]/bestvideo[height<=720]+bestaudio/best[height<=720]/best/bestaudio/best")
 		is.Contains(args, "--merge-output-format")
 	})
+
+	t.Run("pot provider and custom extractor args applied for youtube", func(t *testing.T) {
+		is := assert.New(t)
+		potCfg := cfg
+		potCfg.POTProviderURL = "http://bgutil-provider:4416"
+		potCfg.YTDLPExtractorArgs = "youtube:player_client=default,-tv"
+		potCfg.YTDLPForceIPv4 = true
+
+		args := BuildDownloadArgs(potCfg, DownloadOptions{
+			Target:    "https://www.youtube.com/watch?v=123",
+			Platform:  model.PlatformYouTube,
+			MediaType: "audio",
+			OutputDir: "/tmp/out",
+		})
+
+		is.Contains(args, "youtubepot-bgutilhttp:base_url=http://bgutil-provider:4416")
+		is.Contains(args, "youtube:player_client=default,-tv")
+		is.Contains(args, "--force-ipv4")
+	})
+
+	t.Run("pot provider omitted for non-youtube platforms", func(t *testing.T) {
+		is := assert.New(t)
+		potCfg := cfg
+		potCfg.POTProviderURL = "http://bgutil-provider:4416"
+
+		args := BuildDownloadArgs(potCfg, DownloadOptions{
+			Target:    "https://www.instagram.com/reel/123/",
+			Platform:  model.PlatformInstagram,
+			MediaType: "video",
+			OutputDir: "/tmp/out",
+		})
+
+		is.NotContains(args, "youtubepot-bgutilhttp:base_url=http://bgutil-provider:4416")
+	})
 }
 
 func TestResolveFFmpegLocation(t *testing.T) {
