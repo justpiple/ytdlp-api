@@ -357,12 +357,20 @@ func TestValidateNetscapeCookies(t *testing.T) {
 
 	t.Run("accepts standard and HttpOnly Netscape lines", func(t *testing.T) {
 		t.Parallel()
-		raw := "# Netscape HTTP Cookie File\r\n" +
+		raw := "\uFEFF# Netscape HTTP Cookie File\r\n" +
 			".youtube.com\tTRUE\t/\tTRUE\t1800000000\tSID\tsecret-value\r\n" +
-			"#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1800000000\tHSID\thsid-val\r\n"
+			"#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1800000000.512\tHSID\thsid-val\r\n" +
+			".youtube.com\tTRUE\t/\tTRUE\t0\tPREF\t\r\n" +
+			".youtube.com\tTRUE\t/\tFALSE\t1800000000\tCONSENT\r\n" +
+			".youtube.com TRUE / TRUE 1800000000 SAPISID space-val\r\n"
 		got, err := ValidateNetscapeCookies(raw)
 		require.NoError(t, err)
 		assert.NotContains(t, got, "\r")
+		assert.NotContains(t, got, "\uFEFF")
+		assert.Contains(t, got, "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1800000000\tHSID\thsid-val\n")
+		assert.Contains(t, got, ".youtube.com\tTRUE\t/\tTRUE\t0\tPREF\t\n")
+		assert.Contains(t, got, ".youtube.com\tTRUE\t/\tFALSE\t1800000000\tCONSENT\t\n")
+		assert.Contains(t, got, ".youtube.com\tTRUE\t/\tTRUE\t1800000000\tSAPISID\tspace-val\n")
 		assert.True(t, strings.HasSuffix(got, "\n"))
 	})
 

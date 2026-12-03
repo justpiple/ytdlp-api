@@ -280,46 +280,41 @@ func ValidateCookieName(raw string) (string, error) {
 }
 
 // ValidateNetscapeCookies validates that raw contains at least one Netscape HTTP cookie
-// line and normalizes line endings.
+// line and normalizes line endings, UTF-8 BOM, and whitespace-separated exports into
+// canonical 7-field tab-separated Netscape format.
 func ValidateNetscapeCookies(raw string) (string, error) {
-	if len(raw) == 0 {
+	cleaned := strings.TrimPrefix(raw, "\uFEFF")
+	if len(cleaned) == 0 {
 		return "", fmt.Errorf("%w: cookie content is empty", ErrInvalidCookie)
 	}
-	if len(raw) > MaxCookieFileBytes {
+	if len(cleaned) > MaxCookieFileBytes {
 		return "", fmt.Errorf("%w: cookie content exceeds %d bytes", ErrInvalidCookie, MaxCookieFileBytes)
 	}
 
-	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
-	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
 
+	lines := strings.Split(cleaned, "\n")
+	outLines := make([]string, 0, len(lines))
 	validLines := 0
-	for line := range strings.SplitSeq(normalized, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "#HttpOnly_") {
+
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			outLines = append(outLines, "")
 			continue
 		}
 
-		fields := strings.Split(trimmed, "\t")
-		if len(fields) != 7 {
-			return "", fmt.Errorf("%w: cookie lines must have 7 tab-separated Netscape fields", ErrInvalidCookie)
+		leftTrimmed := strings.TrimLeft(line, " \t")
+		if strings.HasPrefix(leftTrimmed, "#") && !strings.HasPrefix(leftTrimmed, "#HttpOnly_") {
+			outLines = append(outLines, strings.TrimRight(leftTrimmed, " \t"))
+			continue
 		}
 
-		domain := strings.TrimPrefix(fields[0], "#HttpOnly_")
-		if strings.TrimSpace(domain) == "" || strings.ContainsAny(domain, " \t") {
-			return "", fmt.Errorf("%w: invalid cookie domain %q", ErrInvalidCookie, fields[0])
+		normalizedLine, err := normalizeNetscapeCookieLine(leftTrimmed)
+		if err != nil {
+			return "", err
 		}
-		if !isNetscapeBool(fields[1]) || !isNetscapeBool(fields[3]) {
-			return "", fmt.Errorf("%w: invalid boolean flag in Netscape cookie line", ErrInvalidCookie)
-		}
-		if strings.TrimSpace(fields[2]) == "" || strings.TrimSpace(fields[5]) == "" {
-			return "", fmt.Errorf("%w: cookie path and name must be non-empty", ErrInvalidCookie)
-		}
-		if _, err := strconv.ParseInt(strings.TrimSpace(fields[4]), 10, 64); err != nil {
-			return "", fmt.Errorf("%w: invalid expiration timestamp %q", ErrInvalidCookie, fields[4])
-		}
+		outLines = append(outLines, normalizedLine)
 		validLines++
 	}
 
@@ -327,10 +322,82 @@ func ValidateNetscapeCookies(raw string) (string, error) {
 		return "", fmt.Errorf("%w: no Netscape cookie entries found", ErrInvalidCookie)
 	}
 
-	if !strings.HasSuffix(normalized, "\n") {
-		normalized += "\n"
+	result := strings.Join(outLines, "\n")
+	if !strings.HasSuffix(result, "\n") {
+		result += "\n"
 	}
-	return normalized, nil
+	return result, nil
+}
+
+func normalizeNetscapeCookieLine(line string) (string, error) {
+	var fields []string
+	if strings.Contains(line, "\t") {
+		fields = strings.Split(line, "\t")
+		if len(fields) > 7 {
+			fields = append(fields[:6], strings.Join(fields[6:], "\t"))
+		} else if len(fields) == 6 {
+			fields = append(fields, "")
+		}
+	} else {
+		parts := strings.Fields(line)
+		switch {
+		case len(parts) == 6:
+			fields = append(parts, "")
+		case len(parts) >= 7:
+			fields = append(parts[:6], strings.Join(parts[6:], " "))
+		default:
+			fields = parts
+		}
+	}
+
+	if len(fields) != 7 {
+		return "", fmt.Errorf("%w: cookie lines must have 7 tab-separated Netscape fields", ErrInvalidCookie)
+	}
+
+	domainRaw := strings.TrimSpace(fields[0])
+	domain := strings.TrimPrefix(domainRaw, "#HttpOnly_")
+	if domain == "" || strings.ContainsAny(domain, " \t") {
+		return "", fmt.Errorf("%w: invalid cookie domain %q", ErrInvalidCookie, fields[0])
+	}
+	if !isNetscapeBool(fields[1]) || !isNetscapeBool(fields[3]) {
+		return "", fmt.Errorf("%w: invalid boolean flag in Netscape cookie line", ErrInvalidCookie)
+	}
+
+	cookiePath := strings.TrimSpace(fields[2])
+	cookieName := strings.TrimSpace(fields[5])
+	if cookiePath == "" || cookieName == "" {
+		return "", fmt.Errorf("%w: cookie path and name must be non-empty", ErrInvalidCookie)
+	}
+
+	expStr, err := normalizeNetscapeExpiration(fields[4])
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid expiration timestamp %q", ErrInvalidCookie, fields[4])
+	}
+
+	return strings.Join([]string{
+		domainRaw,
+		strings.ToUpper(strings.TrimSpace(fields[1])),
+		cookiePath,
+		strings.ToUpper(strings.TrimSpace(fields[3])),
+		expStr,
+		cookieName,
+		fields[6],
+	}, "\t"), nil
+}
+
+func normalizeNetscapeExpiration(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "0", nil
+	}
+	if v, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+		return strconv.FormatInt(v, 10), nil
+	}
+	f, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(int64(f), 10), nil
 }
 
 func isNetscapeBool(v string) bool {
