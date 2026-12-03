@@ -191,9 +191,11 @@ func TestCookiePool_Next(t *testing.T) {
 		}
 		assert.Equal(t, []string{"yt2.txt", "yt3.txt", "yt2.txt", "yt3.txt"}, got)
 
-		// Advance clock past cooldown expiry; yt1.txt should return to rotation.
+		// Advance clock past cooldown expiry; yt1.txt should return to rotation,
+		// but stay unhealthy until it is actually used and marked healthy.
 		now = now.Add(5*time.Minute + time.Second)
-		assert.Equal(t, 3, pool.HealthyCount(candidates))
+		assert.Equal(t, 2, pool.HealthyCount(candidates))
+		assert.False(t, pool.IsHealthy("yt1.txt"))
 
 		seen := map[string]bool{}
 		for range 3 {
@@ -204,6 +206,11 @@ func TestCookiePool_Next(t *testing.T) {
 		assert.True(t, seen["yt1.txt"])
 		assert.True(t, seen["yt2.txt"])
 		assert.True(t, seen["yt3.txt"])
+
+		// Once yt1.txt succeeds and MarkHealthy is called, health is restored.
+		pool.MarkHealthy("yt1.txt")
+		assert.True(t, pool.IsHealthy("yt1.txt"))
+		assert.Equal(t, 3, pool.HealthyCount(candidates))
 	})
 
 	t.Run("falls back to earliest-expiring cookie on initial attempt when all are in cooldown", func(t *testing.T) {
@@ -273,8 +280,17 @@ func TestCookiePool_MarkFailedAndHealthy(t *testing.T) {
 	assert.Equal(t, 2, pool.HealthyCount(candidates))
 	pool.MarkFailed("yt1.txt")
 	assert.Equal(t, 1, pool.HealthyCount(candidates))
+	assert.False(t, pool.IsHealthy("yt1.txt"))
+
+	// Even after cooldown expires, health stays false until MarkHealthy.
+	now = now.Add(5*time.Minute + time.Second)
+	_, cooled := pool.CooldownUntil("yt1.txt")
+	assert.False(t, cooled)
+	assert.False(t, pool.IsHealthy("yt1.txt"))
+	assert.Equal(t, 1, pool.HealthyCount(candidates))
 
 	pool.MarkHealthy("yt1.txt")
+	assert.True(t, pool.IsHealthy("yt1.txt"))
 	assert.Equal(t, 2, pool.HealthyCount(candidates))
 
 	// Zero cooldown disables cooldown tracking.

@@ -577,10 +577,9 @@ func buildCookieEntry(
 		}
 	}
 
-	healthy := true
+	healthy := pool.IsHealthy(fullPath)
 	var cooldownPtr *time.Time
 	if until, cooled := pool.CooldownUntil(fullPath); cooled {
-		healthy = false
 		u := until.UTC()
 		cooldownPtr = &u
 	}
@@ -734,6 +733,7 @@ type CookiePool struct {
 	nowFn     func() time.Time
 	cursors   map[model.Platform]int
 	cooldowns map[string]time.Time
+	unhealthy map[string]struct{}
 }
 
 // NewCookiePool creates a CookiePool with optional cooldown and clock settings.
@@ -743,6 +743,7 @@ func NewCookiePool(opts ...CookiePoolOption) *CookiePool {
 		nowFn:     time.Now,
 		cursors:   map[model.Platform]int{},
 		cooldowns: map[string]time.Time{},
+		unhealthy: map[string]struct{}{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -817,7 +818,8 @@ func (p *CookiePool) Next(platform model.Platform, candidates []string, tried ma
 	return "", false
 }
 
-// MarkFailed puts path into cooldown for the configured duration.
+// MarkFailed marks path unhealthy and puts it into cooldown for the configured duration.
+// Health is only restored by an explicit MarkHealthy call after a successful request.
 func (p *CookiePool) MarkFailed(path string) {
 	if p == nil || path == "" || p.cooldown <= 0 {
 		return
@@ -829,10 +831,14 @@ func (p *CookiePool) MarkFailed(path string) {
 	if p.cooldowns == nil {
 		p.cooldowns = map[string]time.Time{}
 	}
+	if p.unhealthy == nil {
+		p.unhealthy = map[string]struct{}{}
+	}
+	p.unhealthy[path] = struct{}{}
 	p.cooldowns[path] = p.now().Add(p.cooldown)
 }
 
-// MarkHealthy clears any active cooldown for path.
+// MarkHealthy clears any active cooldown and unhealthy state for path.
 func (p *CookiePool) MarkHealthy(path string) {
 	if p == nil || path == "" {
 		return
@@ -842,6 +848,30 @@ func (p *CookiePool) MarkHealthy(path string) {
 	defer p.mu.Unlock()
 
 	delete(p.cooldowns, path)
+	delete(p.unhealthy, path)
+}
+
+// IsHealthy reports whether path is currently considered healthy.
+// A cookie marked failed stays unhealthy even after its cooldown expires until
+// MarkHealthy is called following a successful use (or replacement).
+func (p *CookiePool) IsHealthy(path string) bool {
+	if p == nil || path == "" {
+		return true
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if _, bad := p.unhealthy[path]; bad {
+		return false
+	}
+	if until, cooled := p.cooldowns[path]; cooled {
+		if until.After(p.now()) {
+			return false
+		}
+		delete(p.cooldowns, path)
+	}
+	return true
 }
 
 // CooldownUntil reports whether path is currently in cooldown and when it expires.
@@ -864,7 +894,7 @@ func (p *CookiePool) CooldownUntil(path string) (time.Time, bool) {
 	return until, true
 }
 
-// HealthyCount reports how many paths in candidates are not currently in cooldown.
+// HealthyCount reports how many paths in candidates are currently healthy.
 func (p *CookiePool) HealthyCount(candidates []string) int {
 	if len(candidates) == 0 {
 		return 0
@@ -879,6 +909,9 @@ func (p *CookiePool) HealthyCount(candidates []string) int {
 	now := p.now()
 	healthy := 0
 	for _, cand := range candidates {
+		if _, bad := p.unhealthy[cand]; bad {
+			continue
+		}
 		if until, cooled := p.cooldowns[cand]; cooled && until.After(now) {
 			continue
 		}
