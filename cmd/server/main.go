@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -54,10 +55,11 @@ func run() error {
 	}
 
 	jobMgr := job.NewManager(cfg.MaxConcurrentDownloads)
-	runner := ytdlp.NewExecRunner(cfg)
-	galleryRunner := gallerydl.NewExecRunner(cfg)
-	threadsRunner := threads.NewHTTPRunner(cfg)
-	svc := service.NewDownloader(rootCtx, cfg, runner, galleryRunner, threadsRunner, storageMgr, jobMgr)
+	cookiePool := ytdlp.NewCookiePool(ytdlp.WithCookieCooldown(cfg.CookieCooldown))
+	runner := ytdlp.NewExecRunnerWithPool(cfg, cookiePool)
+	galleryRunner := gallerydl.NewExecRunnerWithPool(cfg, cookiePool)
+	threadsRunner := threads.NewHTTPRunnerWithPool(cfg, cookiePool)
+	svc := service.NewDownloader(rootCtx, cfg, runner, galleryRunner, threadsRunner, storageMgr, jobMgr, service.WithCookiePool(cookiePool))
 
 	var workersWG sync.WaitGroup
 	workersWG.Add(2)
@@ -90,6 +92,9 @@ func run() error {
 			"pot_provider_configured", cfg.POTProviderURL != "",
 			"cookies_dir", cfg.CookiesDir,
 			"cookies_file_configured", cfg.CookiesFile != "",
+			"cookie_cooldown", cfg.CookieCooldown.String(),
+			"cookie_max_retries", cfg.CookieMaxRetries,
+			"cookie_admin_token_configured", cfg.CookieAdminToken != "",
 			"detected_cookie_files", listCookieFiles(cfg.CookiesDir),
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -151,12 +156,36 @@ func listCookieFiles(dir string) []string {
 	}
 	files := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		if strings.EqualFold(filepath.Ext(entry.Name()), ".txt") {
-			files = append(files, entry.Name())
+		fullPath := filepath.Join(dir, name)
+		info, statErr := os.Stat(fullPath)
+		if statErr != nil {
+			continue
+		}
+		if info.IsDir() {
+			subEntries, subErr := os.ReadDir(fullPath)
+			if subErr != nil {
+				continue
+			}
+			for _, sub := range subEntries {
+				subName := sub.Name()
+				if strings.HasPrefix(subName, ".") || !strings.EqualFold(filepath.Ext(subName), ".txt") {
+					continue
+				}
+				subInfo, subStatErr := os.Stat(filepath.Join(fullPath, subName))
+				if subStatErr == nil && !subInfo.IsDir() {
+					files = append(files, filepath.ToSlash(filepath.Join(name, subName)))
+				}
+			}
+			continue
+		}
+		if strings.EqualFold(filepath.Ext(name), ".txt") {
+			files = append(files, name)
 		}
 	}
+	sort.Strings(files)
 	return files
 }

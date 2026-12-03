@@ -24,6 +24,9 @@ type Config struct {
 	YTDLPForceIPv4         bool
 	CookiesFile            string
 	CookiesDir             string
+	CookieCooldown         time.Duration
+	CookieMaxRetries       int
+	CookieAdminToken       string
 	TempDir                string
 	FileTTL                time.Duration
 	CleanupInterval        time.Duration
@@ -51,6 +54,9 @@ func Load() (Config, error) {
 		YTDLPExtractorArgs:     strings.TrimSpace(os.Getenv("YTDLP_EXTRACTOR_ARGS")),
 		CookiesFile:            strings.TrimSpace(os.Getenv("COOKIES_FILE")),
 		CookiesDir:             envString("COOKIES_DIR", "./cookies"),
+		CookieCooldown:         5 * time.Minute,
+		CookieMaxRetries:       2,
+		CookieAdminToken:       strings.TrimSpace(os.Getenv("COOKIE_ADMIN_TOKEN")),
 		TempDir:                envString("TEMP_DIR", "/tmp/ytdlp-api"),
 		FileTTL:                15 * time.Minute,
 		CleanupInterval:        5 * time.Minute,
@@ -87,6 +93,12 @@ func Load() (Config, error) {
 	}
 	if cfg.YTDLPForceIPv4, err = envBool("YTDLP_FORCE_IPV4", false); err != nil {
 		return Config{}, fmt.Errorf("parsing YTDLP_FORCE_IPV4: %w", err)
+	}
+	if cfg.CookieCooldown, err = envNonNegativeDuration("COOKIE_COOLDOWN", cfg.CookieCooldown); err != nil {
+		return Config{}, fmt.Errorf("parsing COOKIE_COOLDOWN: %w", err)
+	}
+	if cfg.CookieMaxRetries, err = envNonNegativeInt("COOKIE_MAX_RETRIES", cfg.CookieMaxRetries); err != nil {
+		return Config{}, fmt.Errorf("parsing COOKIE_MAX_RETRIES: %w", err)
 	}
 	if !isValidFFmpegPreset(cfg.FFmpegPreset) {
 		return Config{}, fmt.Errorf("parsing FFMPEG_PRESET: unsupported preset %q", cfg.FFmpegPreset)
@@ -130,6 +142,14 @@ func envString(key, fallback string) string {
 }
 
 func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	return parseEnvDuration(key, fallback, false)
+}
+
+func envNonNegativeDuration(key string, fallback time.Duration) (time.Duration, error) {
+	return parseEnvDuration(key, fallback, true)
+}
+
+func parseEnvDuration(key string, fallback time.Duration, allowZero bool) (time.Duration, error) {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
 		return fallback, nil
@@ -138,13 +158,24 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid duration %q: %w", raw, err)
 	}
-	if d <= 0 {
+	if d < 0 || (!allowZero && d == 0) {
+		if allowZero {
+			return 0, fmt.Errorf("duration must be non-negative, got %s", d)
+		}
 		return 0, fmt.Errorf("duration must be positive, got %s", d)
 	}
 	return d, nil
 }
 
 func envPositiveInt(key string, fallback int) (int, error) {
+	return parseEnvInt(key, fallback, false)
+}
+
+func envNonNegativeInt(key string, fallback int) (int, error) {
+	return parseEnvInt(key, fallback, true)
+}
+
+func parseEnvInt(key string, fallback int, allowZero bool) (int, error) {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
 		return fallback, nil
@@ -153,7 +184,10 @@ func envPositiveInt(key string, fallback int) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("invalid integer %q: %w", raw, err)
 	}
-	if n <= 0 {
+	if n < 0 || (!allowZero && n == 0) {
+		if allowZero {
+			return 0, fmt.Errorf("integer must be non-negative, got %d", n)
+		}
 		return 0, fmt.Errorf("integer must be positive, got %d", n)
 	}
 	return n, nil

@@ -38,14 +38,32 @@ type Runner interface {
 
 // ExecRunner implements Runner by invoking the local gallery-dl binary.
 type ExecRunner struct {
-	cfg config.Config
+	cfg        config.Config
+	cookiePool *ytdlp.CookiePool
 }
 
 var _ Runner = (*ExecRunner)(nil)
 
 // NewExecRunner creates a gallery-dl ExecRunner from configuration.
-func NewExecRunner(cfg config.Config) *ExecRunner {
-	return &ExecRunner{cfg: cfg}
+func NewExecRunner(cfg config.Config, poolOpts ...ytdlp.CookiePoolOption) *ExecRunner {
+	opts := make([]ytdlp.CookiePoolOption, 0, 1+len(poolOpts))
+	opts = append(opts, ytdlp.WithCookieCooldown(cfg.CookieCooldown))
+	opts = append(opts, poolOpts...)
+	return &ExecRunner{
+		cfg:        cfg,
+		cookiePool: ytdlp.NewCookiePool(opts...),
+	}
+}
+
+// NewExecRunnerWithPool creates a gallery-dl ExecRunner sharing an existing CookiePool.
+func NewExecRunnerWithPool(cfg config.Config, pool *ytdlp.CookiePool) *ExecRunner {
+	if pool == nil {
+		return NewExecRunner(cfg)
+	}
+	return &ExecRunner{
+		cfg:        cfg,
+		cookiePool: pool,
+	}
 }
 
 // BuildArgs constructs CLI arguments for gallery-dl.
@@ -91,12 +109,38 @@ func (r *ExecRunner) Download(
 	opts Options,
 	onProgress ytdlp.ProgressCallback,
 ) (model.MediaMetadata, []string, error) {
-	runCfg, cleanupCookies, err := ytdlp.PrepareTempCookiesFile(r.cfg, opts.Platform)
+	type downloadOutput struct {
+		meta  model.MediaMetadata
+		files []string
+	}
+
+	out, err := ytdlp.ExecuteWithCookieRotation(
+		ctx,
+		r.cfg,
+		r.cookiePool,
+		opts.Platform,
+		"gallery-dl",
+		func() { ytdlp.ClearDirContents(opts.OutputDir) },
+		func(runCfg config.Config, _ string) (downloadOutput, error) {
+			meta, files, err := r.downloadOnce(ctx, runCfg, opts, onProgress)
+			if err != nil {
+				return downloadOutput{}, err
+			}
+			return downloadOutput{meta: meta, files: files}, nil
+		},
+	)
 	if err != nil {
 		return model.MediaMetadata{}, nil, err
 	}
-	defer cleanupCookies()
+	return out.meta, out.files, nil
+}
 
+func (r *ExecRunner) downloadOnce(
+	ctx context.Context,
+	runCfg config.Config,
+	opts Options,
+	onProgress ytdlp.ProgressCallback,
+) (model.MediaMetadata, []string, error) {
 	args := BuildArgs(runCfg, opts)
 	cmd := exec.CommandContext(ctx, r.cfg.GalleryDLPath, args...)
 

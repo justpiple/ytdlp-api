@@ -34,6 +34,9 @@ func TestLoad(t *testing.T) {
 				"POT_PROVIDER_URL":         "http://bgutil-provider:4416/",
 				"YTDLP_EXTRACTOR_ARGS":     "youtube:player_client=default,-tv",
 				"YTDLP_FORCE_IPV4":         "true",
+				"COOKIE_COOLDOWN":          "10m",
+				"COOKIE_MAX_RETRIES":       "4",
+				"COOKIE_ADMIN_TOKEN":       "secret-token",
 				"FILE_TTL":                 "30m",
 				"MAX_CONCURRENT_DOWNLOADS": "8",
 				"CONCURRENT_FRAGMENTS":     "6",
@@ -44,6 +47,31 @@ func TestLoad(t *testing.T) {
 			wantProxy: "http://user:pass@proxy.local:3128",
 			wantTTL:   30 * time.Minute,
 			wantConc:  8,
+		},
+		{
+			name: "zero cookie cooldown and zero retries allowed",
+			env: map[string]string{
+				"COOKIE_COOLDOWN":    "0s",
+				"COOKIE_MAX_RETRIES": "0",
+			},
+			wantPort:  "8080",
+			wantProxy: "",
+			wantTTL:   15 * time.Minute,
+			wantConc:  4,
+		},
+		{
+			name: "negative cookie cooldown rejected",
+			env: map[string]string{
+				"COOKIE_COOLDOWN": "-1m",
+			},
+			wantErr: true,
+		},
+		{
+			name: "negative cookie retries rejected",
+			env: map[string]string{
+				"COOKIE_MAX_RETRIES": "-1",
+			},
+			wantErr: true,
 		},
 		{
 			name: "invalid pot provider url",
@@ -84,7 +112,7 @@ func TestLoad(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{"PORT", "PROXY_URL", "POT_PROVIDER_URL", "YTDLP_EXTRACTOR_ARGS", "YTDLP_FORCE_IPV4", "FILE_TTL", "MAX_CONCURRENT_DOWNLOADS", "CONCURRENT_FRAGMENTS", "FFMPEG_PRESET", "BASE_URL"} {
+			for _, key := range []string{"PORT", "PROXY_URL", "POT_PROVIDER_URL", "YTDLP_EXTRACTOR_ARGS", "YTDLP_FORCE_IPV4", "COOKIE_COOLDOWN", "COOKIE_MAX_RETRIES", "COOKIE_ADMIN_TOKEN", "FILE_TTL", "MAX_CONCURRENT_DOWNLOADS", "CONCURRENT_FRAGMENTS", "FFMPEG_PRESET", "BASE_URL"} {
 				t.Setenv(key, "")
 			}
 			for k, v := range tt.env {
@@ -130,6 +158,23 @@ func TestLoad(t *testing.T) {
 			} else {
 				is.False(cfg.YTDLPForceIPv4)
 			}
+			switch tt.env["COOKIE_COOLDOWN"] {
+			case "10m":
+				is.Equal(10*time.Minute, cfg.CookieCooldown)
+			case "0s":
+				is.Equal(time.Duration(0), cfg.CookieCooldown)
+			default:
+				is.Equal(5*time.Minute, cfg.CookieCooldown)
+			}
+			switch tt.env["COOKIE_MAX_RETRIES"] {
+			case "4":
+				is.Equal(4, cfg.CookieMaxRetries)
+			case "0":
+				is.Equal(0, cfg.CookieMaxRetries)
+			default:
+				is.Equal(2, cfg.CookieMaxRetries)
+			}
+			is.Equal(tt.env["COOKIE_ADMIN_TOKEN"], cfg.CookieAdminToken)
 		})
 	}
 }

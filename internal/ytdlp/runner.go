@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,14 +32,32 @@ type Runner interface {
 
 // ExecRunner implements Runner by invoking local yt-dlp and ffmpeg binaries.
 type ExecRunner struct {
-	cfg config.Config
+	cfg        config.Config
+	cookiePool *CookiePool
 }
 
 var _ Runner = (*ExecRunner)(nil)
 
 // NewExecRunner creates a Runner backed by OS process execution.
-func NewExecRunner(cfg config.Config) *ExecRunner {
-	return &ExecRunner{cfg: cfg}
+func NewExecRunner(cfg config.Config, poolOpts ...CookiePoolOption) *ExecRunner {
+	opts := make([]CookiePoolOption, 0, 1+len(poolOpts))
+	opts = append(opts, WithCookieCooldown(cfg.CookieCooldown))
+	opts = append(opts, poolOpts...)
+	return &ExecRunner{
+		cfg:        cfg,
+		cookiePool: NewCookiePool(opts...),
+	}
+}
+
+// NewExecRunnerWithPool creates a Runner sharing an existing CookiePool.
+func NewExecRunnerWithPool(cfg config.Config, pool *CookiePool) *ExecRunner {
+	if pool == nil {
+		return NewExecRunner(cfg)
+	}
+	return &ExecRunner{
+		cfg:        cfg,
+		cookiePool: pool,
+	}
 }
 
 // GetInfo extracts media metadata and optional format options without downloading files.
@@ -50,25 +67,20 @@ func (r *ExecRunner) GetInfo(
 	platform model.Platform,
 	includeFormats bool,
 ) (model.MediaMetadata, error) {
-	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, platform)
-	if err != nil {
-		return model.MediaMetadata{}, err
-	}
-	defer cleanupCookies()
-	logExecutionConfig(ctx, runCfg, platform, "info")
+	return ExecuteWithCookieRotation(ctx, r.cfg, r.cookiePool, platform, "info", nil, func(runCfg config.Config, _ string) (model.MediaMetadata, error) {
+		args := BuildInfoArgs(runCfg, target, platform)
+		stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
+		if err != nil {
+			return model.MediaMetadata{}, classifyError(stderr, err)
+		}
 
-	args := BuildInfoArgs(runCfg, target, platform)
-	stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
-	if err != nil {
-		return model.MediaMetadata{}, classifyError(stderr, err)
-	}
+		raw, err := parseRawInfo(stdout)
+		if err != nil {
+			return model.MediaMetadata{}, fmt.Errorf("parsing yt-dlp info json: %w", err)
+		}
 
-	raw, err := parseRawInfo(stdout)
-	if err != nil {
-		return model.MediaMetadata{}, fmt.Errorf("parsing yt-dlp info json: %w", err)
-	}
-
-	return raw.toMetadata(platform, includeFormats), nil
+		return raw.toMetadata(platform, includeFormats), nil
+	})
 }
 
 // Search queries YouTube or SoundCloud via yt-dlp flat playlist search.
@@ -79,50 +91,45 @@ func (r *ExecRunner) Search(
 	limit int,
 	proxyOverride string,
 ) ([]model.SearchResult, error) {
-	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, platform)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupCookies()
-	logExecutionConfig(ctx, runCfg, platform, "search")
-
-	args, err := BuildSearchArgs(runCfg, platform, query, limit, proxyOverride)
-	if err != nil {
-		return nil, err
-	}
-
-	stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
-	if err != nil {
-		return nil, classifyError(stderr, err)
-	}
-
-	raw, err := parseRawInfo(stdout)
-	if err != nil {
-		return nil, fmt.Errorf("parsing yt-dlp search json: %w", err)
-	}
-
-	results := make([]model.SearchResult, 0, len(raw.Entries))
-	for _, entry := range raw.Entries {
-		entryURL := entry.WebpageURL
-		if entryURL == "" {
-			entryURL = entry.URL
+	return ExecuteWithCookieRotation(ctx, r.cfg, r.cookiePool, platform, "search", nil, func(runCfg config.Config, _ string) ([]model.SearchResult, error) {
+		args, err := BuildSearchArgs(runCfg, platform, query, limit, proxyOverride)
+		if err != nil {
+			return nil, err
 		}
-		if entryURL == "" && platform == model.PlatformYouTube && entry.ID != "" {
-			entryURL = "https://www.youtube.com/watch?v=" + entry.ID
-		}
-		results = append(results, model.SearchResult{
-			ID:        entry.ID,
-			Title:     entry.Title,
-			URL:       entryURL,
-			Uploader:  firstNonEmpty(entry.Uploader, entry.Channel),
-			Duration:  entry.Duration,
-			Thumbnail: entry.bestThumbnail(),
-			ViewCount: entry.ViewCount,
-			Platform:  platform.String(),
-		})
-	}
 
-	return results, nil
+		stdout, stderr, err := r.runSimple(ctx, r.cfg.YTDLPPath, args...)
+		if err != nil {
+			return nil, classifyError(stderr, err)
+		}
+
+		raw, err := parseRawInfo(stdout)
+		if err != nil {
+			return nil, fmt.Errorf("parsing yt-dlp search json: %w", err)
+		}
+
+		results := make([]model.SearchResult, 0, len(raw.Entries))
+		for _, entry := range raw.Entries {
+			entryURL := entry.WebpageURL
+			if entryURL == "" {
+				entryURL = entry.URL
+			}
+			if entryURL == "" && platform == model.PlatformYouTube && entry.ID != "" {
+				entryURL = "https://www.youtube.com/watch?v=" + entry.ID
+			}
+			results = append(results, model.SearchResult{
+				ID:        entry.ID,
+				Title:     entry.Title,
+				URL:       entryURL,
+				Uploader:  firstNonEmpty(entry.Uploader, entry.Channel),
+				Duration:  entry.Duration,
+				Thumbnail: entry.bestThumbnail(),
+				ViewCount: entry.ViewCount,
+				Platform:  platform.String(),
+			})
+		}
+
+		return results, nil
+	})
 }
 
 // Download executes yt-dlp to download and post-process media into opts.OutputDir,
@@ -132,13 +139,38 @@ func (r *ExecRunner) Download(
 	opts DownloadOptions,
 	onProgress ProgressCallback,
 ) ([]model.MediaMetadata, []string, error) {
-	runCfg, cleanupCookies, err := PrepareTempCookiesFile(r.cfg, opts.Platform)
+	type downloadOutput struct {
+		metadata []model.MediaMetadata
+		files    []string
+	}
+
+	out, err := ExecuteWithCookieRotation(
+		ctx,
+		r.cfg,
+		r.cookiePool,
+		opts.Platform,
+		"download",
+		func() { ClearDirContents(opts.OutputDir) },
+		func(runCfg config.Config, _ string) (downloadOutput, error) {
+			metaList, files, err := r.downloadOnce(ctx, runCfg, opts, onProgress)
+			if err != nil {
+				return downloadOutput{}, err
+			}
+			return downloadOutput{metadata: metaList, files: files}, nil
+		},
+	)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer cleanupCookies()
-	logExecutionConfig(ctx, runCfg, opts.Platform, "download")
+	return out.metadata, out.files, nil
+}
 
+func (r *ExecRunner) downloadOnce(
+	ctx context.Context,
+	runCfg config.Config,
+	opts DownloadOptions,
+	onProgress ProgressCallback,
+) ([]model.MediaMetadata, []string, error) {
 	args := BuildDownloadArgs(runCfg, opts)
 	cmd := exec.CommandContext(ctx, r.cfg.YTDLPPath, args...)
 
@@ -231,18 +263,6 @@ func (r *ExecRunner) Versions(ctx context.Context) (string, string, error) {
 
 	ffFirstLine, _, _ := strings.Cut(string(ffOut), "\n")
 	return strings.TrimSpace(string(ytOut)), strings.TrimSpace(ffFirstLine), nil
-}
-
-func logExecutionConfig(ctx context.Context, runCfg config.Config, platform model.Platform, operation string) {
-	slog.DebugContext(
-		ctx,
-		"prepared yt-dlp execution config",
-		"operation", operation,
-		"platform", platform.String(),
-		"cookies_applied", ResolveCookiesFile(runCfg, platform) != "",
-		"pot_provider_applied", usesYouTubeExtractor(platform) && runCfg.POTProviderURL != "",
-		"custom_extractor_args_applied", runCfg.YTDLPExtractorArgs != "",
-	)
 }
 
 func (r *ExecRunner) runSimple(ctx context.Context, bin string, args ...string) ([]byte, string, error) {

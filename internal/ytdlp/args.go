@@ -2,8 +2,6 @@ package ytdlp
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -196,82 +194,6 @@ func ResolveFFmpegLocation(ffmpegPath string) string {
 		return resolved
 	}
 	return trimmed
-}
-
-// ResolveCookiesFile finds the most specific Netscape cookies file for platform,
-// falling back to cfg.CookiesFile if no platform file exists.
-func ResolveCookiesFile(cfg config.Config, platform model.Platform) string {
-	if cfg.CookiesDir != "" && platform != model.PlatformUnknown && platform != model.PlatformGeneric {
-		candidate := filepath.Join(cfg.CookiesDir, platform.String()+".txt")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	if cfg.CookiesFile != "" {
-		if info, err := os.Stat(cfg.CookiesFile); err == nil && !info.IsDir() {
-			return cfg.CookiesFile
-		}
-	}
-	return ""
-}
-
-// PrepareTempCookiesFile copies the resolved cookies file into a private writable
-// temporary file so CLI tools (which may write updated cookies back on exit) work
-// safely with read-only mounts and concurrent requests.
-func PrepareTempCookiesFile(cfg config.Config, platform model.Platform) (config.Config, func(), error) {
-	return prepareTempCookiesFile(cfg, platform, os.Open)
-}
-
-func prepareTempCookiesFile(
-	cfg config.Config,
-	platform model.Platform,
-	openFile func(string) (*os.File, error),
-) (config.Config, func(), error) {
-	noop := func() {}
-	srcPath := ResolveCookiesFile(cfg, platform)
-	if srcPath == "" {
-		return cfg, noop, nil
-	}
-
-	src, err := openFile(srcPath)
-	if err != nil {
-		return config.Config{}, noop, fmt.Errorf(
-			"%w: %q (ensure the service user has read access, e.g. chmod 644): %w",
-			ErrCookiesUnreadable,
-			srcPath,
-			err,
-		)
-	}
-	defer func() { _ = src.Close() }()
-
-	tempDir := strings.TrimSpace(cfg.TempDir)
-	if tempDir == "" {
-		tempDir = os.TempDir()
-	} else if mkErr := os.MkdirAll(tempDir, 0o750); mkErr != nil {
-		tempDir = os.TempDir()
-	}
-
-	dst, err := os.CreateTemp(tempDir, "cookies-*.txt")
-	if err != nil {
-		return config.Config{}, noop, fmt.Errorf("creating temp cookies file: %w", err)
-	}
-	dstPath := dst.Name()
-	cleanup := func() { _ = os.Remove(dstPath) }
-
-	if _, err := io.Copy(dst, src); err != nil {
-		_ = dst.Close()
-		cleanup()
-		return config.Config{}, noop, fmt.Errorf("copying cookies file %q: %w", srcPath, err)
-	}
-	if err := dst.Close(); err != nil {
-		cleanup()
-		return config.Config{}, noop, fmt.Errorf("closing temp cookies file: %w", err)
-	}
-
-	runCfg := cfg
-	runCfg.CookiesDir = ""
-	runCfg.CookiesFile = dstPath
-	return runCfg, cleanup, nil
 }
 
 func normalizeAudioFormat(raw string) string {

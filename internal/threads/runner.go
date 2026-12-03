@@ -48,18 +48,36 @@ type Runner interface {
 type HTTPRunner struct {
 	cfg        config.Config
 	httpClient *http.Client
+	cookiePool *ytdlp.CookiePool
 }
 
 var _ Runner = (*HTTPRunner)(nil)
 
 // NewHTTPRunner creates a Threads HTTPRunner from configuration.
-func NewHTTPRunner(cfg config.Config) *HTTPRunner {
-	return &HTTPRunner{cfg: cfg}
+func NewHTTPRunner(cfg config.Config, poolOpts ...ytdlp.CookiePoolOption) *HTTPRunner {
+	opts := make([]ytdlp.CookiePoolOption, 0, 1+len(poolOpts))
+	opts = append(opts, ytdlp.WithCookieCooldown(cfg.CookieCooldown))
+	opts = append(opts, poolOpts...)
+	return &HTTPRunner{
+		cfg:        cfg,
+		cookiePool: ytdlp.NewCookiePool(opts...),
+	}
+}
+
+// NewHTTPRunnerWithPool creates a Threads HTTPRunner sharing an existing CookiePool.
+func NewHTTPRunnerWithPool(cfg config.Config, pool *ytdlp.CookiePool) *HTTPRunner {
+	if pool == nil {
+		return NewHTTPRunner(cfg)
+	}
+	return &HTTPRunner{
+		cfg:        cfg,
+		cookiePool: pool,
+	}
 }
 
 // GetInfo fetches Threads post metadata and available media formats without downloading files.
 func (r *HTTPRunner) GetInfo(ctx context.Context, target string) (model.MediaMetadata, error) {
-	post, err := r.fetchPost(ctx, target)
+	post, _, err := r.fetchPost(ctx, target)
 	if err != nil {
 		return model.MediaMetadata{}, err
 	}
@@ -72,7 +90,7 @@ func (r *HTTPRunner) Download(
 	opts Options,
 	onProgress ytdlp.ProgressCallback,
 ) (model.MediaMetadata, []string, error) {
-	post, err := r.fetchPost(ctx, opts.Target)
+	post, cookiePath, err := r.fetchPost(ctx, opts.Target)
 	if err != nil {
 		return model.MediaMetadata{}, nil, err
 	}
@@ -96,7 +114,6 @@ func (r *HTTPRunner) Download(
 	client, cleanup := r.clientForProxy()
 	defer cleanup()
 
-	cookiePath := ytdlp.ResolveCookiesFile(r.cfg, model.PlatformThreads)
 	safeID := sanitizeFilenamePart(post.Metadata.ID)
 	files := make([]string, 0, len(items))
 
@@ -145,7 +162,34 @@ func (r *HTTPRunner) Download(
 	return post.Metadata, files, nil
 }
 
-func (r *HTTPRunner) fetchPost(ctx context.Context, target string) (extractedPost, error) {
+func (r *HTTPRunner) fetchPost(ctx context.Context, target string) (extractedPost, string, error) {
+	type fetchedPost struct {
+		post       extractedPost
+		cookiePath string
+	}
+
+	res, err := ytdlp.ExecuteWithCookieRotation(
+		ctx,
+		r.cfg,
+		r.cookiePool,
+		model.PlatformThreads,
+		"threads-fetch",
+		nil,
+		func(runCfg config.Config, cookiePath string) (fetchedPost, error) {
+			post, err := r.fetchPostOnce(ctx, target, ytdlp.ResolveCookiesFile(runCfg, model.PlatformThreads))
+			if err != nil {
+				return fetchedPost{}, err
+			}
+			return fetchedPost{post: post, cookiePath: cookiePath}, nil
+		},
+	)
+	if err != nil {
+		return extractedPost{}, "", err
+	}
+	return res.post, res.cookiePath, nil
+}
+
+func (r *HTTPRunner) fetchPostOnce(ctx context.Context, target string, cookiePath string) (extractedPost, error) {
 	client, cleanup := r.clientForProxy()
 	defer cleanup()
 
@@ -159,7 +203,7 @@ func (r *HTTPRunner) fetchPost(ctx context.Context, target string) (extractedPos
 	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	req.Header.Set("Sec-Fetch-Site", "none")
 
-	if cookiePath := ytdlp.ResolveCookiesFile(r.cfg, model.PlatformThreads); cookiePath != "" {
+	if cookiePath != "" {
 		for _, ck := range loadMatchingCookies(cookiePath, req.URL) {
 			req.AddCookie(ck)
 		}

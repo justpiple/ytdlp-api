@@ -15,6 +15,423 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/cookies": {
+            "get": {
+                "description": "Lists stored Netscape cookie entries and their pool health/cooldown status across all platforms (or filtered by platform). Cookie file contents are never returned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cookies"
+                ],
+                "summary": "List stored cookies",
+                "parameters": [
+                    {
+                        "enum": [
+                            "youtube",
+                            "tiktok",
+                            "instagram",
+                            "threads",
+                            "twitter",
+                            "soundcloud",
+                            "facebook",
+                            "pinterest",
+                            "generic"
+                        ],
+                        "type": "string",
+                        "description": "Filter by platform",
+                        "name": "platform",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Admin token (required only when COOKIE_ADMIN_TOKEN is set)",
+                        "name": "X-Cookie-Token",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Stores a Netscape HTTP cookie file for any supported platform (including multiple rotating YouTube cookies). Accepts either JSON body or multipart/form-data file upload.",
+                "consumes": [
+                    "application/json",
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cookies"
+                ],
+                "summary": "Add or update a platform cookie",
+                "parameters": [
+                    {
+                        "description": "JSON cookie payload (when Content-Type is application/json)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/model.CookieUpsertRequest"
+                        }
+                    },
+                    {
+                        "enum": [
+                            "youtube",
+                            "tiktok",
+                            "instagram",
+                            "threads",
+                            "twitter",
+                            "soundcloud",
+                            "facebook",
+                            "pinterest",
+                            "generic"
+                        ],
+                        "type": "string",
+                        "description": "Target platform (for multipart/form-data)",
+                        "name": "platform",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional cookie slot name, e.g. acc1 (auto-generated if omitted)",
+                        "name": "name",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "file",
+                        "description": "Netscape cookies.txt file (for multipart/form-data)",
+                        "name": "file",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Raw Netscape cookie text (alternative to file in multipart/form-data)",
+                        "name": "content",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Admin token (required only when COOKIE_ADMIN_TOKEN is set)",
+                        "name": "X-Cookie-Token",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieEntry"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieEntry"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cookies/{platform}": {
+            "get": {
+                "description": "Lists stored Netscape cookie entries and pool health status for a single platform. Cookie file contents are never returned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cookies"
+                ],
+                "summary": "List stored cookies for a platform",
+                "parameters": [
+                    {
+                        "enum": [
+                            "youtube",
+                            "tiktok",
+                            "instagram",
+                            "threads",
+                            "twitter",
+                            "soundcloud",
+                            "facebook",
+                            "pinterest",
+                            "generic"
+                        ],
+                        "type": "string",
+                        "description": "Target platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Admin token (required only when COOKIE_ADMIN_TOKEN is set)",
+                        "name": "X-Cookie-Token",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieListResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "Removes all stored cookie files for the specified platform and clears their pool cooldown state.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cookies"
+                ],
+                "summary": "Delete all cookies for a platform",
+                "parameters": [
+                    {
+                        "enum": [
+                            "youtube",
+                            "tiktok",
+                            "instagram",
+                            "threads",
+                            "twitter",
+                            "soundcloud",
+                            "facebook",
+                            "pinterest",
+                            "generic"
+                        ],
+                        "type": "string",
+                        "description": "Target platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Admin token (required only when COOKIE_ADMIN_TOKEN is set)",
+                        "name": "X-Cookie-Token",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieDeleteResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cookies/{platform}/{name}": {
+            "delete": {
+                "description": "Removes a single cookie entry by platform and name and clears its pool cooldown state.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cookies"
+                ],
+                "summary": "Delete a specific cookie entry",
+                "parameters": [
+                    {
+                        "enum": [
+                            "youtube",
+                            "tiktok",
+                            "instagram",
+                            "threads",
+                            "twitter",
+                            "soundcloud",
+                            "facebook",
+                            "pinterest",
+                            "generic"
+                        ],
+                        "type": "string",
+                        "description": "Target platform",
+                        "name": "platform",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cookie entry name (e.g. acc1)",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Admin token (required only when COOKIE_ADMIN_TOKEN is set)",
+                        "name": "X-Cookie-Token",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/model.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.CookieDeleteResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/download": {
             "post": {
                 "description": "Auto-detects platform and media type (video, audio, image, or carousel) from URL for non-YouTube sources; SoundCloud stays audio-only. Supports response_mode: url (default) or async.",
@@ -1339,6 +1756,124 @@ const docTemplate = `{
                 "success": {
                     "type": "boolean",
                     "example": true
+                }
+            }
+        },
+        "model.CookieDeleteResponse": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "deleted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "youtube/acc1.txt"
+                    ]
+                },
+                "platform": {
+                    "type": "string",
+                    "example": "youtube"
+                }
+            }
+        },
+        "model.CookieEntry": {
+            "type": "object",
+            "properties": {
+                "cooldown_until": {
+                    "type": "string",
+                    "example": "2026-12-03T12:05:00Z"
+                },
+                "filename": {
+                    "type": "string",
+                    "example": "youtube/acc1.txt"
+                },
+                "healthy": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "name": {
+                    "type": "string",
+                    "example": "acc1"
+                },
+                "platform": {
+                    "type": "string",
+                    "example": "youtube"
+                },
+                "size_bytes": {
+                    "type": "integer",
+                    "example": 2048
+                },
+                "source": {
+                    "type": "string",
+                    "enum": [
+                        "managed",
+                        "legacy",
+                        "global"
+                    ],
+                    "example": "managed"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2026-12-03T12:00:00Z"
+                }
+            }
+        },
+        "model.CookieListResponse": {
+            "type": "object",
+            "properties": {
+                "cookies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.CookieEntry"
+                    }
+                },
+                "cookies_dir": {
+                    "type": "string",
+                    "example": "/app/cookies"
+                },
+                "healthy": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 2
+                }
+            }
+        },
+        "model.CookieUpsertRequest": {
+            "type": "object",
+            "required": [
+                "content",
+                "platform"
+            ],
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "acc1"
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": [
+                        "youtube",
+                        "tiktok",
+                        "instagram",
+                        "threads",
+                        "twitter",
+                        "soundcloud",
+                        "facebook",
+                        "pinterest",
+                        "generic"
+                    ],
+                    "example": "youtube"
                 }
             }
         },

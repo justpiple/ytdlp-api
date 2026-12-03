@@ -2,9 +2,11 @@ package handler
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -68,11 +70,37 @@ func CORSMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, X-Request-ID")
+		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Cookie-Token, X-Request-ID")
 		c.Header("Access-Control-Expose-Headers", "Content-Disposition, X-Media-Title, X-Media-Platform")
 
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+// CookieAdminMiddleware enforces an optional shared secret on cookie management
+// endpoints when COOKIE_ADMIN_TOKEN is configured.
+func CookieAdminMiddleware(token string) gin.HandlerFunc {
+	expected := strings.TrimSpace(token)
+	return func(c *gin.Context) {
+		if expected == "" {
+			c.Next()
+			return
+		}
+
+		provided := strings.TrimSpace(c.GetHeader("X-Cookie-Token"))
+		if provided == "" {
+			if auth := c.GetHeader("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+				provided = strings.TrimSpace(auth[7:])
+			}
+		}
+
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+			writeError(c, http.StatusUnauthorized, "UNAUTHORIZED", "valid cookie admin token is required")
+			c.Abort()
 			return
 		}
 		c.Next()

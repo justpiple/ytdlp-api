@@ -25,14 +25,27 @@ const (
 	engineThreads   = "threads"
 )
 
+// DownloaderOption configures optional Downloader dependencies.
+type DownloaderOption func(*Downloader)
+
+// WithCookiePool attaches a shared CookiePool to the Downloader service.
+func WithCookiePool(pool *ytdlp.CookiePool) DownloaderOption {
+	return func(d *Downloader) {
+		if pool != nil {
+			d.cookiePool = pool
+		}
+	}
+}
+
 // Downloader orchestrates info extraction, search, sync/async downloads, and health checks.
 type Downloader struct {
-	cfg     config.Config
-	runner  ytdlp.Runner
-	gallery gallerydl.Runner
-	threads threads.Runner
-	storage *storage.Manager
-	jobs    *job.Manager
+	cfg        config.Config
+	runner     ytdlp.Runner
+	gallery    gallerydl.Runner
+	threads    threads.Runner
+	storage    *storage.Manager
+	jobs       *job.Manager
+	cookiePool *ytdlp.CookiePool
 
 	rootCtx context.Context
 	wg      sync.WaitGroup
@@ -47,8 +60,9 @@ func NewDownloader(
 	threadsRunner threads.Runner,
 	storageMgr *storage.Manager,
 	jobMgr *job.Manager,
+	opts ...DownloaderOption,
 ) *Downloader {
-	return &Downloader{
+	d := &Downloader{
 		cfg:     cfg,
 		runner:  runner,
 		gallery: gallery,
@@ -57,6 +71,15 @@ func NewDownloader(
 		jobs:    jobMgr,
 		rootCtx: rootCtx,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(d)
+		}
+	}
+	if d.cookiePool == nil {
+		d.cookiePool = ytdlp.NewCookiePool(ytdlp.WithCookieCooldown(cfg.CookieCooldown))
+	}
+	return d
 }
 
 // Wait blocks until all background async download goroutines finish.
@@ -511,6 +534,46 @@ func (d *Downloader) GetFile(fileID string) (storage.StoredFile, error) {
 // DeleteFile removes a stored file from registry and disk.
 func (d *Downloader) DeleteFile(fileID string) error {
 	return d.storage.DeleteFile(fileID)
+}
+
+// ListCookies returns stored cookie entries and their pool health metadata.
+func (d *Downloader) ListCookies(platform string) (model.CookieListResponse, error) {
+	var filter *model.Platform
+	if strings.TrimSpace(platform) != "" {
+		parsed, err := ytdlp.ParseCookiePlatform(platform)
+		if err != nil {
+			return model.CookieListResponse{}, err
+		}
+		filter = &parsed
+	}
+	return ytdlp.ListCookies(d.cfg, d.cookiePool, filter)
+}
+
+// SaveCookie validates and persists a Netscape cookie file for platform.
+func (d *Downloader) SaveCookie(platform, name, content string) (model.CookieEntry, bool, error) {
+	parsed, err := ytdlp.ParseCookiePlatform(platform)
+	if err != nil {
+		return model.CookieEntry{}, false, err
+	}
+	return ytdlp.SaveCookie(d.cfg, d.cookiePool, parsed, name, content)
+}
+
+// DeleteCookie deletes a single cookie entry for platform.
+func (d *Downloader) DeleteCookie(platform, name string) (model.CookieDeleteResponse, error) {
+	parsed, err := ytdlp.ParseCookiePlatform(platform)
+	if err != nil {
+		return model.CookieDeleteResponse{}, err
+	}
+	return ytdlp.DeleteCookie(d.cfg, d.cookiePool, parsed, name)
+}
+
+// DeletePlatformCookies deletes all cookie entries for platform.
+func (d *Downloader) DeletePlatformCookies(platform string) (model.CookieDeleteResponse, error) {
+	parsed, err := ytdlp.ParseCookiePlatform(platform)
+	if err != nil {
+		return model.CookieDeleteResponse{}, err
+	}
+	return ytdlp.DeletePlatformCookies(d.cfg, d.cookiePool, parsed)
 }
 
 // Health inspects dependency versions, active concurrency, and storage status.

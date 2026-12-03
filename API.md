@@ -23,9 +23,11 @@ REST API reference for **yt-dlp Media Downloader & Search API**.
 | Status | Code | Description |
 | :--- | :--- | :--- |
 | `400` | `INVALID_REQUEST` | Malformed JSON, missing field, or invalid parameter |
+| `400` | `INVALID_COOKIE` | Invalid cookie slot name or malformed Netscape cookie payload |
 | `400` | `INVALID_URL` | Invalid or non-`http`/`https` URL |
 | `400` | `UNSUPPORTED_PLATFORM` | URL does not match the platform endpoint or search is unsupported |
-| `404` | `NOT_FOUND` | Media unavailable, no results, expired `file_id`, or unknown `job_id` |
+| `401` | `UNAUTHORIZED` | Missing or invalid `COOKIE_ADMIN_TOKEN` on `/api/v1/cookies` |
+| `404` | `NOT_FOUND` | Media unavailable, no results, expired `file_id`, unknown `job_id`, or cookie not found |
 | `413` | `MEDIA_TOO_LARGE` | Media exceeds `MAX_FILESIZE` / `max_filesize` |
 | `502` | `UPSTREAM_BLOCKED` | Upstream blocked request (`403`/`429`), private content, or cookies required |
 | `504` | `TIMEOUT` | Request exceeded `INFO_TIMEOUT` or `DOWNLOAD_TIMEOUT` |
@@ -164,3 +166,28 @@ Platform endpoints validate that `url` matches the target platform (`400 UNSUPPO
 - **`GET /api/v1/jobs/:job_id/events`** — `text/event-stream` (SSE) pushing live progress events until completion or failure.
 - **`GET /api/v1/files/:file_id`** — Downloads a hosted temporary file. Pass `?delete_after=true` to delete the file immediately after transfer completes.
 - **`DELETE /api/v1/files/:file_id`** — Manually deletes a hosted temporary file.
+
+---
+
+## 5. Cookie Management (`/api/v1/cookies`)
+
+Manage Netscape HTTP cookies at runtime across all platforms (`youtube`, `tiktok`, `instagram`, `threads`, `twitter`, `soundcloud`, `facebook`, `pinterest`, and `generic` fallback) without restarting the server or mounting `./cookies` from the host. If `COOKIE_ADMIN_TOKEN` is configured, include `X-Cookie-Token: <token>` or `Authorization: Bearer <token>`.
+
+- **`GET /api/v1/cookies`** *(optional `?platform=youtube`)* — Lists stored cookies and their pool health (`healthy`, `cooldown_until`). Cookie contents are never returned.
+- **`GET /api/v1/cookies/:platform`** — Lists stored cookies for a specific platform.
+- **`POST /api/v1/cookies`** — Adds (`201 Created`) or updates (`200 OK`) a cookie file. Accepts either JSON (`platform`, optional `name`, `content`) or `multipart/form-data` (`platform`, optional `name`, `file` or `content`). If `name` is omitted, a unique slot name (`acc_<hex>`) is generated automatically so multiple YouTube or platform cookies can be added for round-robin rotation.
+- **`DELETE /api/v1/cookies/:platform/:name`** — Deletes a single cookie slot and clears its cooldown state.
+- **`DELETE /api/v1/cookies/:platform`** — Deletes all cookie slots stored for that platform.
+
+```bash
+# Add two rotating YouTube cookies via JSON
+curl -X POST http://localhost:8080/api/v1/cookies \
+  -H "Content-Type: application/json" \
+  -d '{"platform":"youtube","name":"acc1","content":"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n"}'
+
+# Or upload a Netscape cookies.txt file via multipart form
+curl -X POST http://localhost:8080/api/v1/cookies \
+  -F "platform=instagram" \
+  -F "name=main" \
+  -F "file=@instagram.txt"
+```

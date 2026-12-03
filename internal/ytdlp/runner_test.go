@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -536,4 +537,200 @@ func TestClassifyError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecRunnerCookieRotationAndFailover(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rotates across multiple youtube cookies and fails over on upstream block", func(t *testing.T) {
+		t.Parallel()
+
+		binDir := t.TempDir()
+		cookiesDir := t.TempDir()
+		tempDir := t.TempDir()
+		ytCookiesDir := filepath.Join(cookiesDir, "youtube")
+		require.NoError(t, os.MkdirAll(ytCookiesDir, 0o750))
+
+		require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, "acc1.txt"), []byte("COOKIE_ID=acc1\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, "acc2.txt"), []byte("COOKIE_ID=acc2\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, "acc3.txt"), []byte("COOKIE_ID=acc3\n"), 0o600))
+
+		usedLog := filepath.Join(t.TempDir(), "used_cookies.log")
+		fakeYTDLP := filepath.Join(binDir, "yt-dlp")
+		script := `#!/bin/sh
+set -eu
+cookie_file=""
+out_dir=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cookies)
+      cookie_file="$2"
+      shift 2
+      ;;
+    -o)
+      out_dir="$(dirname "$2")"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+cookie_id=$(grep -m1 '^COOKIE_ID=' "$cookie_file" | cut -d= -f2)
+printf '%s\n' "$cookie_id" >> "` + usedLog + `"
+if [ "$cookie_id" = "acc1" ]; then
+  if [ -n "$out_dir" ]; then
+    printf 'partial' > "$out_dir/01_abc.mp3.part"
+  fi
+  echo "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies for authentication." >&2
+  exit 1
+fi
+if [ -n "$out_dir" ]; then
+  printf 'audio-bytes' > "$out_dir/01_abc.mp3"
+  printf '{"id":"abc","title":"Song","ext":"mp3"}\n'
+else
+  printf '{"id":"abc","title":"Song","entries":[{"id":"abc","title":"Song"}]}\n'
+fi
+`
+		require.NoError(t, os.WriteFile(fakeYTDLP, []byte(script), 0o755))
+
+		runner := NewExecRunner(config.Config{
+			YTDLPPath:        fakeYTDLP,
+			CookiesDir:       cookiesDir,
+			TempDir:          tempDir,
+			CookieCooldown:   5 * time.Minute,
+			CookieMaxRetries: 2,
+			MaxPlaylistItems: 5,
+		})
+
+		// Call 1 (GetInfo): starts at acc1 -> blocked -> fails over to acc2 and succeeds.
+		meta, err := runner.GetInfo(t.Context(), "https://www.youtube.com/watch?v=abc", model.PlatformYouTube, false)
+		require.NoError(t, err)
+		assert.Equal(t, "abc", meta.ID)
+
+		// Call 2 (Search): acc1 is in cooldown, cursor is at acc3 -> uses acc3.
+		results, err := runner.Search(t.Context(), model.PlatformYouTube, "song", 1, "")
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+
+		// Call 3 (Download): acc1 is still in cooldown -> skips acc1 and uses acc2.
+		outDir := t.TempDir()
+		_, files, err := runner.Download(t.Context(), DownloadOptions{
+			Target:    "https://www.youtube.com/watch?v=abc",
+			Platform:  model.PlatformYouTube,
+			MediaType: "audio",
+			OutputDir: outDir,
+		}, nil)
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+
+		logBytes, err := os.ReadFile(usedLog)
+		require.NoError(t, err)
+		used := strings.Fields(string(logBytes))
+		assert.Equal(t, []string{"acc1", "acc2", "acc3", "acc2"}, used)
+	})
+
+	t.Run("does not retry on non-cookie errors like video unavailable", func(t *testing.T) {
+		t.Parallel()
+
+		binDir := t.TempDir()
+		cookiesDir := t.TempDir()
+		ytCookiesDir := filepath.Join(cookiesDir, "youtube")
+		require.NoError(t, os.MkdirAll(ytCookiesDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, "acc1.txt"), []byte("COOKIE_ID=acc1\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, "acc2.txt"), []byte("COOKIE_ID=acc2\n"), 0o600))
+
+		usedLog := filepath.Join(t.TempDir(), "used_cookies.log")
+		fakeYTDLP := filepath.Join(binDir, "yt-dlp")
+		script := `#!/bin/sh
+set -eu
+cookie_file=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cookies)
+      cookie_file="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+cookie_id=$(grep -m1 '^COOKIE_ID=' "$cookie_file" | cut -d= -f2)
+printf '%s\n' "$cookie_id" >> "` + usedLog + `"
+echo "ERROR: [youtube] abc: Video unavailable" >&2
+exit 1
+`
+		require.NoError(t, os.WriteFile(fakeYTDLP, []byte(script), 0o755))
+
+		runner := NewExecRunner(config.Config{
+			YTDLPPath:        fakeYTDLP,
+			CookiesDir:       cookiesDir,
+			TempDir:          t.TempDir(),
+			CookieCooldown:   5 * time.Minute,
+			CookieMaxRetries: 2,
+		})
+
+		_, err := runner.GetInfo(t.Context(), "https://www.youtube.com/watch?v=abc", model.PlatformYouTube, false)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrMediaNotFound)
+
+		logBytes, err := os.ReadFile(usedLog)
+		require.NoError(t, err)
+		used := strings.Fields(string(logBytes))
+		assert.Equal(t, []string{"acc1"}, used)
+		assert.Equal(t, 2, runner.cookiePool.HealthyCount(ResolveCookiesFiles(runner.cfg, model.PlatformYouTube)))
+	})
+
+	t.Run("caps retry attempts by CookieMaxRetries when all cookies fail", func(t *testing.T) {
+		t.Parallel()
+
+		binDir := t.TempDir()
+		cookiesDir := t.TempDir()
+		ytCookiesDir := filepath.Join(cookiesDir, "youtube")
+		require.NoError(t, os.MkdirAll(ytCookiesDir, 0o750))
+		for _, name := range []string{"acc1.txt", "acc2.txt", "acc3.txt", "acc4.txt"} {
+			require.NoError(t, os.WriteFile(filepath.Join(ytCookiesDir, name), []byte("COOKIE_ID="+name+"\n"), 0o600))
+		}
+
+		usedLog := filepath.Join(t.TempDir(), "used_cookies.log")
+		fakeYTDLP := filepath.Join(binDir, "yt-dlp")
+		script := `#!/bin/sh
+set -eu
+cookie_file=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cookies)
+      cookie_file="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+cookie_id=$(grep -m1 '^COOKIE_ID=' "$cookie_file" | cut -d= -f2)
+printf '%s\n' "$cookie_id" >> "` + usedLog + `"
+echo "ERROR: [youtube] abc: HTTP Error 429: Too Many Requests" >&2
+exit 1
+`
+		require.NoError(t, os.WriteFile(fakeYTDLP, []byte(script), 0o755))
+
+		runner := NewExecRunner(config.Config{
+			YTDLPPath:        fakeYTDLP,
+			CookiesDir:       cookiesDir,
+			TempDir:          t.TempDir(),
+			CookieCooldown:   5 * time.Minute,
+			CookieMaxRetries: 1, // 1 initial attempt + 1 retry = 2 attempts max
+		})
+
+		_, err := runner.GetInfo(t.Context(), "https://www.youtube.com/watch?v=abc", model.PlatformYouTube, false)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrUpstreamBlocked)
+
+		logBytes, err := os.ReadFile(usedLog)
+		require.NoError(t, err)
+		used := strings.Fields(string(logBytes))
+		assert.Equal(t, []string{"acc1.txt", "acc2.txt"}, used)
+	})
 }

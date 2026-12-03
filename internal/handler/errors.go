@@ -47,11 +47,18 @@ func handleServiceError(c *gin.Context, logger *slog.Logger, err error) {
 		status = http.StatusBadRequest
 		code = "INVALID_URL"
 		msg = err.Error()
+	case errors.Is(err, ytdlp.ErrInvalidCookie):
+		status = http.StatusBadRequest
+		code = "INVALID_COOKIE"
+		msg = err.Error()
 	case errors.Is(err, ytdlp.ErrUnsupportedPlatform):
 		status = http.StatusBadRequest
 		code = "UNSUPPORTED_PLATFORM"
 		msg = err.Error()
-	case errors.Is(err, ytdlp.ErrMediaNotFound), errors.Is(err, storage.ErrFileNotFound), errors.Is(err, job.ErrJobNotFound):
+	case errors.Is(err, ytdlp.ErrMediaNotFound),
+		errors.Is(err, ytdlp.ErrCookieNotFound),
+		errors.Is(err, storage.ErrFileNotFound),
+		errors.Is(err, job.ErrJobNotFound):
 		status = http.StatusNotFound
 		code = "NOT_FOUND"
 		msg = err.Error()

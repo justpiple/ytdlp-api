@@ -32,6 +32,9 @@ services:
       YTDLP_FORCE_IPV4: ${YTDLP_FORCE_IPV4:-false}
       COOKIES_FILE: ${COOKIES_FILE:-}
       COOKIES_DIR: ${COOKIES_DIR:-/app/cookies}
+      COOKIE_COOLDOWN: ${COOKIE_COOLDOWN:-5m}
+      COOKIE_MAX_RETRIES: ${COOKIE_MAX_RETRIES:-2}
+      COOKIE_ADMIN_TOKEN: ${COOKIE_ADMIN_TOKEN:-}
       TEMP_DIR: ${TEMP_DIR:-/tmp/ytdlp-api}
       FILE_TTL: ${FILE_TTL:-15m}
       CLEANUP_INTERVAL: ${CLEANUP_INTERVAL:-5m}
@@ -43,8 +46,9 @@ services:
       CONCURRENT_FRAGMENTS: ${CONCURRENT_FRAGMENTS:-4}
       FFMPEG_PRESET: ${FFMPEG_PRESET:-veryfast}
     volumes:
-      - ./cookies:/app/cookies:ro
+      - ytdlp_cookies:/app/cookies
       - ytdlp_temp:/tmp/ytdlp-api
 
 volumes:
+  ytdlp_cookies:
   ytdlp_temp:

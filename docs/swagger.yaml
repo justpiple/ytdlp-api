@@ -10,6 +10,92 @@ definitions:
         example: true
         type: boolean
     type: object
+  model.CookieDeleteResponse:
+    properties:
+      count:
+        example: 1
+        type: integer
+      deleted:
+        example:
+        - youtube/acc1.txt
+        items:
+          type: string
+        type: array
+      platform:
+        example: youtube
+        type: string
+    type: object
+  model.CookieEntry:
+    properties:
+      cooldown_until:
+        example: "2026-12-03T12:05:00Z"
+        type: string
+      filename:
+        example: youtube/acc1.txt
+        type: string
+      healthy:
+        example: true
+        type: boolean
+      name:
+        example: acc1
+        type: string
+      platform:
+        example: youtube
+        type: string
+      size_bytes:
+        example: 2048
+        type: integer
+      source:
+        enum:
+        - managed
+        - legacy
+        - global
+        example: managed
+        type: string
+      updated_at:
+        example: "2026-12-03T12:00:00Z"
+        type: string
+    type: object
+  model.CookieListResponse:
+    properties:
+      cookies:
+        items:
+          $ref: '#/definitions/model.CookieEntry'
+        type: array
+      cookies_dir:
+        example: /app/cookies
+        type: string
+      healthy:
+        example: 2
+        type: integer
+      total:
+        example: 2
+        type: integer
+    type: object
+  model.CookieUpsertRequest:
+    properties:
+      content:
+        type: string
+      name:
+        example: acc1
+        type: string
+      platform:
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        example: youtube
+        type: string
+    required:
+    - content
+    - platform
+    type: object
   model.DeleteFileResponse:
     properties:
       deleted:
@@ -547,6 +633,285 @@ info:
   title: yt-dlp Media Downloader & Search API
   version: "1.0"
 paths:
+  /cookies:
+    get:
+      description: Lists stored Netscape cookie entries and their pool health/cooldown
+        status across all platforms (or filtered by platform). Cookie file contents
+        are never returned.
+      parameters:
+      - description: Filter by platform
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        in: query
+        name: platform
+        type: string
+      - description: Admin token (required only when COOKIE_ADMIN_TOKEN is set)
+        in: header
+        name: X-Cookie-Token
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: List stored cookies
+      tags:
+      - cookies
+    post:
+      consumes:
+      - application/json
+      - multipart/form-data
+      description: Stores a Netscape HTTP cookie file for any supported platform (including
+        multiple rotating YouTube cookies). Accepts either JSON body or multipart/form-data
+        file upload.
+      parameters:
+      - description: JSON cookie payload (when Content-Type is application/json)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/model.CookieUpsertRequest'
+      - description: Target platform (for multipart/form-data)
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        in: formData
+        name: platform
+        type: string
+      - description: Optional cookie slot name, e.g. acc1 (auto-generated if omitted)
+        in: formData
+        name: name
+        type: string
+      - description: Netscape cookies.txt file (for multipart/form-data)
+        in: formData
+        name: file
+        type: file
+      - description: Raw Netscape cookie text (alternative to file in multipart/form-data)
+        in: formData
+        name: content
+        type: string
+      - description: Admin token (required only when COOKIE_ADMIN_TOKEN is set)
+        in: header
+        name: X-Cookie-Token
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieEntry'
+              type: object
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieEntry'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: Add or update a platform cookie
+      tags:
+      - cookies
+  /cookies/{platform}:
+    delete:
+      description: Removes all stored cookie files for the specified platform and
+        clears their pool cooldown state.
+      parameters:
+      - description: Target platform
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        in: path
+        name: platform
+        required: true
+        type: string
+      - description: Admin token (required only when COOKIE_ADMIN_TOKEN is set)
+        in: header
+        name: X-Cookie-Token
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieDeleteResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: Delete all cookies for a platform
+      tags:
+      - cookies
+    get:
+      description: Lists stored Netscape cookie entries and pool health status for
+        a single platform. Cookie file contents are never returned.
+      parameters:
+      - description: Target platform
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        in: path
+        name: platform
+        required: true
+        type: string
+      - description: Admin token (required only when COOKIE_ADMIN_TOKEN is set)
+        in: header
+        name: X-Cookie-Token
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieListResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: List stored cookies for a platform
+      tags:
+      - cookies
+  /cookies/{platform}/{name}:
+    delete:
+      description: Removes a single cookie entry by platform and name and clears its
+        pool cooldown state.
+      parameters:
+      - description: Target platform
+        enum:
+        - youtube
+        - tiktok
+        - instagram
+        - threads
+        - twitter
+        - soundcloud
+        - facebook
+        - pinterest
+        - generic
+        in: path
+        name: platform
+        required: true
+        type: string
+      - description: Cookie entry name (e.g. acc1)
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: Admin token (required only when COOKIE_ADMIN_TOKEN is set)
+        in: header
+        name: X-Cookie-Token
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/model.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.CookieDeleteResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.ErrorResponse'
+      summary: Delete a specific cookie entry
+      tags:
+      - cookies
   /download:
     post:
       consumes:

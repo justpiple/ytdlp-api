@@ -37,7 +37,7 @@ docker compose up -d --build
 docker pull ghcr.io/justpiple/ytdlp-api:latest
 docker run -d --name ytdlp-api \
   -p 8080:8080 \
-  -v ./cookies:/app/cookies:ro \
+  -v ytdlp_cookies:/app/cookies \
   ghcr.io/justpiple/ytdlp-api:latest
 ```
 
@@ -71,7 +71,10 @@ Configure via `.env` or environment variables (see [`.env.example`](.env.example
 | `GALLERYDL_PATH` | `gallery-dl` | Path or command name for `gallery-dl` |
 | `FFMPEG_PATH` | `ffmpeg` | Path or command name for `ffmpeg` |
 | `COOKIES_FILE` | `""` | Fallback global Netscape `cookies.txt` path |
-| `COOKIES_DIR` | `./cookies` | Directory for per-platform cookies (e.g. `instagram.txt`, `youtube.txt`) |
+| `COOKIES_DIR` | `./cookies` | Directory for per-platform cookies (single `<platform>.txt` or multi-cookie `<platform>/*.txt`, `<platform>_*.txt`, `<platform>-*.txt`) |
+| `COOKIE_COOLDOWN` | `5m` | Cooldown before reusing a cookie that hit an upstream block/rate-limit (`0s` disables cooldown) |
+| `COOKIE_MAX_RETRIES` | `2` | Extra cookie rotation retries per request on upstream block/unreadable cookie (`0` disables retries) |
+| `COOKIE_ADMIN_TOKEN` | `""` | Optional token (`X-Cookie-Token` or `Authorization: Bearer`) required for `/api/v1/cookies` endpoints |
 | `TEMP_DIR` | `/tmp/ytdlp-api` | Temporary storage path for downloaded files |
 | `FILE_TTL` | `15m` | TTL before hosted temporary files expire |
 | `CLEANUP_INTERVAL` | `5m` | Cleanup interval for expired temporary files |
@@ -87,9 +90,10 @@ Configure via `.env` or environment variables (see [`.env.example`](.env.example
 
 ## Cookies, PO Token & Proxy
 
-- **Per-platform cookies:** Place Netscape-format cookie files in `./cookies/` (e.g. `instagram.txt`, `youtube.txt`, `twitter.txt`, `threads.txt`, `facebook.txt`, `tiktok.txt`, `pinterest.txt`).
-- **Global cookies:** Set `COOKIES_FILE` as a fallback.
-- **Docker permissions:** The container runs as non-root `appuser`, so mounted cookie files must be readable by it (for example, `chmod 644 ./cookies/*.txt`). Mounting `./cookies:/app/cookies:ro` is safe because each invocation copies the cookie file to a temporary writable file before passing it to `yt-dlp` / `gallery-dl`.
+- **API-managed & rotating cookies (no host bind-mount required):** Add, list, and delete Netscape cookies for any supported platform (`youtube`, `tiktok`, `instagram`, `threads`, `twitter`, `soundcloud`, `facebook`, `pinterest`, or `generic`) directly via `/api/v1/cookies` (JSON or multipart file upload). In Docker Compose, cookies are persisted in the writable `ytdlp_cookies` named volume (`/app/cookies`).
+- **Multi-cookie rotation & cooldown:** Uploading multiple named cookies for a platform (for example `youtube` slots `acc1`, `acc2`) automatically enables round-robin rotation across all engines (`yt-dlp`, `gallery-dl`, `threads`). Any cookie that triggers a bot-check or rate limit (`403`/`429`) is placed in cooldown (`COOKIE_COOLDOWN`) while the request fails over to the next healthy cookie (up to `COOKIE_MAX_RETRIES`). Each CLI invocation still copies the selected cookie to a temporary file before execution.
+- **Global fallback cookies:** Cookies uploaded for `generic` (or `COOKIES_FILE` if configured) act as a fallback for universal sites and platforms without dedicated cookies.
+- **Optional admin token:** Set `COOKIE_ADMIN_TOKEN` to require `X-Cookie-Token` or `Authorization: Bearer <token>` on `/api/v1/cookies` routes.
 - **YouTube PO Token provider:** [`docker-compose.yml`](docker-compose.yml) runs `brainicism/bgutil-ytdlp-pot-provider:2.0.2` (`bgutil-provider`) on the internal Compose network and configures `POT_PROVIDER_URL=http://bgutil-provider:4416`. The image installs `bgutil-ytdlp-pot-provider` so `yt-dlp` can automatically fetch YouTube Proof-of-Origin (PO) tokens alongside `youtube.txt` cookies.
 - **YouTube bot-check tips (`yt-dlp` wiki):** Export `youtube.txt` from a fresh Incognito window using a dedicated account, navigate to `https://www.youtube.com/robots.txt` after closing the main YouTube tab so active JavaScript does not rotate your session cookies, and close the Incognito window immediately after exporting. On VPS hosts with flagged IPv6 ranges, set `YTDLP_FORCE_IPV4=true`.
 - **Proxy:** Set `PROXY_URL` globally. It applies to all downloads and info requests.

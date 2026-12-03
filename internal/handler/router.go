@@ -29,6 +29,7 @@ func NewRouter(cfg config.Config, svc *service.Downloader, logger *slog.Logger) 
 	unifiedH := NewUnifiedHandler(cfg, svc, logger)
 	platformH := NewPlatformHandler(cfg, svc, logger)
 	jobH := NewJobHandler(svc, logger)
+	cookieH := NewCookieHandler(svc, logger)
 
 	router.GET("/healthz", systemH.Health)
 	router.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
@@ -69,6 +70,17 @@ func NewRouter(cfg config.Config, svc *service.Downloader, logger *slog.Logger) 
 		v1.GET("/jobs/:job_id/events", jobH.StreamJobEvents)
 		v1.GET("/files/:file_id", jobH.DownloadFile)
 		v1.DELETE("/files/:file_id", jobH.DeleteFile)
+
+		// Cookie Management
+		cookies := v1.Group("/cookies")
+		cookies.Use(CookieAdminMiddleware(cfg.CookieAdminToken))
+		{
+			cookies.GET("", cookieH.ListCookies)
+			cookies.GET("/:platform", cookieH.ListPlatformCookies)
+			cookies.POST("", cookieH.UpsertCookie)
+			cookies.DELETE("/:platform", cookieH.DeletePlatformCookies)
+			cookies.DELETE("/:platform/:name", cookieH.DeleteCookie)
+		}
 	}
 
 	return router
