@@ -1,4 +1,4 @@
-yt-dlp[default]==2026.11.23
+yt-dlp[default]==2026.12.6
 bgutil-ytdlp-pot-provider==2.0.2
 gallery-dl==1.32.21
 PySocks==1.7.1
